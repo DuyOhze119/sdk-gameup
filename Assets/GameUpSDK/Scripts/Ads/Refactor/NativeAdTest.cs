@@ -22,8 +22,8 @@ public class NativeAdTest : MonoBehaviour
             // Truyền callback log vào interface của Android
             bannerMgr.Call("setLogListener", new NativeLogProxy());
         }
-#elif UNITY_IOS && !UNITY_EDITOR
-        NativeBanner_SetLogCallback(OnNativeLogReceived);
+#elif UNITY_IOS && !UNITY_EDITOR && ADMOB_DEPENDENCIES_INSTALLED
+        iOSNativeBridge.NativeBanner_SetLogCallback(OnNativeLogReceived);
 #endif
     }
 }
@@ -41,7 +41,7 @@ public class NativeLogProxy : AndroidJavaProxy
 }
 #endif
 
-#if UNITY_IOS && !UNITY_EDITOR
+#if UNITY_IOS && !UNITY_EDITOR && ADMOB_DEPENDENCIES_INSTALLED
 public static class iOSNativeBridge
 {
     [DllImport("__Internal")]

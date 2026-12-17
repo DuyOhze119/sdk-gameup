@@ -1,8 +1,9 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#if __has_include(<GoogleMobileAds/GoogleMobileAds.h>)
 #import <GoogleMobileAds/GoogleMobileAds.h>
 
-extern UIViewController* UnityGetGLViewController();
+extern "C" UIViewController* UnityGetGLViewController(void);
 
 typedef void (*Action_Loaded)(const char* unitId);
 typedef void (*Action_Failed)(const char* unitId, const char* error);
@@ -10,7 +11,7 @@ typedef void (*Action_Closed)(const char* unitId);
 typedef void (*Action_Paid)(const char* unitId, double value);
 typedef void (*Action_Log)(const char* unitId, const char* message);
 
-extern int g_ctaClickRate;
+static int g_ctaClickRate = 100;
 
 @interface NativeFullScreenManager : NSObject <GADNativeAdLoaderDelegate, GADNativeAdDelegate>
 @property (nonatomic, strong) NSMutableDictionary<NSString*, GADAdLoader*> *adLoaders;
@@ -282,9 +283,13 @@ extern int g_ctaClickRate;
     self.loadingStates[unitId] = @(NO);
     self.loadedAds[unitId] = nativeAd;
     
+    // Earlier AdMob 13.x releases lack the paid-event delegate method.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     nativeAd.paidEventHandler = ^(GADAdValue * _Nonnull value) {
         if (self.onPaidDelegate) self.onPaidDelegate([unitId UTF8String], [value.value doubleValue] * 0.000001);
     };
+#pragma clang diagnostic pop
     if (self.onLoadedDelegate) self.onLoadedDelegate([unitId UTF8String]);
 }
 
@@ -323,3 +328,4 @@ extern "C" {
     void _iosShowNativeAd(const char* adUnitId) { [[NativeFullScreenManager sharedInstance] showAd:[NSString stringWithUTF8String:adUnitId]]; }
     void _iosHideNativeAd() { [[NativeFullScreenManager sharedInstance] hideAd]; }
 }
+#endif

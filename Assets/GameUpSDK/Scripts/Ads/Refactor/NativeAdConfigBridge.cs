@@ -7,7 +7,7 @@ using UnityEngine;
 /// </summary>
 public static class NativeAdConfigBridge
 {
-#if UNITY_IOS && !UNITY_EDITOR
+#if UNITY_IOS && !UNITY_EDITOR && ADMOB_DEPENDENCIES_INSTALLED
     [DllImport("__Internal")]
     private static extern void NativeBanner_SetCtaRate(int rate);
 
@@ -37,7 +37,7 @@ public static class NativeAdConfigBridge
         {
             Debug.LogWarning($"[GameUp Ads] Failed to set Android CTA rate: {e.Message}");
         }
-#elif UNITY_IOS && !UNITY_EDITOR
+#elif UNITY_IOS && !UNITY_EDITOR && ADMOB_DEPENDENCIES_INSTALLED
         NativeBanner_SetCtaRate(safeRate);
         _iosSetNativeFullScreenCtaRate(safeRate);
 #endif

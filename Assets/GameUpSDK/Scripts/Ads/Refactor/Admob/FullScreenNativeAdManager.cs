@@ -9,9 +9,11 @@ namespace GameUpSDK
 {
     public class FullScreenNativeAdManager : MonoSingletonSdk<FullScreenNativeAdManager>
     {
+#if UNITY_ANDROID && !UNITY_EDITOR
         private AndroidJavaClass bridgeClass;
         private AndroidJavaObject currentActivity;
         private bool _initialized;
+#endif
 
         // Lưu vết vị trí và ID đang hiển thị trên màn hình
         private string _currentShowingUnitId;
@@ -25,7 +27,7 @@ namespace GameUpSDK
         public event Action<string, string, double> OnAdPaidEvent;
         public event Action<string, string> OnAdLogEvent; // Sự kiện Log mở rộng nếu cần dùng ở UI
 
-#if UNITY_IOS && !UNITY_EDITOR
+#if UNITY_IOS && !UNITY_EDITOR && ADMOB_DEPENDENCIES_INSTALLED
         public delegate void NativeAdLoadedDelegate(string unitId);
         public delegate void NativeAdFailedDelegate(string unitId, string error);
         public delegate void NativeAdClosedDelegate(string unitId);
@@ -36,6 +38,7 @@ namespace GameUpSDK
         private static extern void _iosLoadNativeAd(string adUnitId, NativeAdLoadedDelegate onLoaded, NativeAdFailedDelegate onFailed, NativeAdClosedDelegate onClosed, NativeAdPaidDelegate onPaid, NativeAdLogDelegate onLog);
 
         [DllImport("__Internal")]
+        [return: MarshalAs(UnmanagedType.I1)]
         private static extern bool _iosIsNativeAdReady(string adUnitId);
 
         [DllImport("__Internal")]
@@ -60,6 +63,7 @@ namespace GameUpSDK
         private static void OnIosAdLog(string unitId, string message) { if (Instance != null) Instance.HandleAdLog(unitId, message); }
 #endif
 
+#if UNITY_ANDROID && !UNITY_EDITOR
         [Preserve]
         private class NativeAdCallbackProxy : AndroidJavaProxy
         {
@@ -81,6 +85,7 @@ namespace GameUpSDK
             [Preserve] public void onLog(string message) => _manager.HandleAdLog(_unitId, message);
         }
 
+#endif
         private void Awake()
         {
             DontDestroyOnLoad(gameObject);
@@ -88,23 +93,21 @@ namespace GameUpSDK
 
         public void RequestAd(string adUnit)
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
             if (!_initialized)
             {
-#if UNITY_ANDROID && !UNITY_EDITOR
                 AndroidJavaClass unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
                 currentActivity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity");
                 bridgeClass = new AndroidJavaClass("com.plugins.nativebridge.UnityNativeFullScreen");
-#endif
                 _initialized = true;
             }
 
-#if UNITY_ANDROID && !UNITY_EDITOR
             if (bridgeClass != null && currentActivity != null)
             {
                 var proxy = new NativeAdCallbackProxy(this, adUnit);
                 bridgeClass.CallStatic("loadAd", currentActivity, adUnit, proxy);
             }
-#elif UNITY_IOS && !UNITY_EDITOR
+#elif UNITY_IOS && !UNITY_EDITOR && ADMOB_DEPENDENCIES_INSTALLED
             _iosLoadNativeAd(adUnit, OnIosAdLoaded, OnIosAdFailed, OnIosAdClosed, OnIosAdPaid, OnIosAdLog);
 #endif
         }
@@ -112,11 +115,12 @@ namespace GameUpSDK
         public bool IsAdReady(string adUnit)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (bridgeClass != null) return bridgeClass.CallStatic<bool>("isAdLoaded", adUnit);
-#elif UNITY_IOS && !UNITY_EDITOR
+            return bridgeClass != null && bridgeClass.CallStatic<bool>("isAdLoaded", adUnit);
+#elif UNITY_IOS && !UNITY_EDITOR && ADMOB_DEPENDENCIES_INSTALLED
             return _iosIsNativeAdReady(adUnit);
-#endif
+#else
             return false;
+#endif
         }
 
         public void ShowFullScreenAd(string adUnit, string where)
@@ -129,7 +133,7 @@ namespace GameUpSDK
 
 #if UNITY_ANDROID && !UNITY_EDITOR
                 bridgeClass.CallStatic("showAd", currentActivity, adUnit);
-#elif UNITY_IOS && !UNITY_EDITOR
+#elif UNITY_IOS && !UNITY_EDITOR && ADMOB_DEPENDENCIES_INSTALLED
                 _iosShowNativeAd(adUnit);
 #endif
             }
@@ -140,7 +144,7 @@ namespace GameUpSDK
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (bridgeClass != null && currentActivity != null) bridgeClass.CallStatic("hideAd", currentActivity);
-#elif UNITY_IOS && !UNITY_EDITOR
+#elif UNITY_IOS && !UNITY_EDITOR && ADMOB_DEPENDENCIES_INSTALLED
             _iosHideNativeAd();
 #endif
         }

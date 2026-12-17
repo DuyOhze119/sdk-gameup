@@ -1,12 +1,14 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#if __has_include(<GoogleMobileAds/GoogleMobileAds.h>)
 #import <GoogleMobileAds/GoogleMobileAds.h>
 
-extern UIViewController* UnityGetGLViewController();
+extern "C" UIViewController* UnityGetGLViewController(void);
 
-typedef void (*Action_Void)();
+typedef void (*Action_Unit)(const char* unitId);
+typedef void (*Action_UnitString)(const char* unitId, const char* error);
 typedef void (*Action_String)(const char* error);
-typedef void (*Action_Double)(double value);
+typedef void (*Action_UnitDouble)(const char* unitId, double value);
 
 typedef NS_ENUM(NSInteger, AdState) { AdStateIdle, AdStateLoading, AdStateLoaded, AdStateShowing };
 
@@ -21,16 +23,17 @@ static void SendUnityLog(NSString *format, ...) {
 }
 
 @interface NativeBannerManager : NSObject <GADNativeAdLoaderDelegate, GADNativeAdDelegate>
+@property (nonatomic, copy) NSString *unitId;
 @property (nonatomic, strong) GADAdLoader *adLoader;
 @property (nonatomic, strong) GADNativeAd *currentNativeAd;
 @property (nonatomic, strong) UIView *currentAdLayout;
 @property (nonatomic, assign) AdState currentState;
-@property (nonatomic, assign) Action_Void onLoaded;
-@property (nonatomic, assign) Action_String onFailed;
-@property (nonatomic, assign) Action_Void onDisplayed;
-@property (nonatomic, assign) Action_Void onClosed;
-@property (nonatomic, assign) Action_Void onClicked;
-@property (nonatomic, assign) Action_Double onPaid;
+@property (nonatomic, assign) Action_Unit onLoaded;
+@property (nonatomic, assign) Action_UnitString onFailed;
+@property (nonatomic, assign) Action_Unit onDisplayed;
+@property (nonatomic, assign) Action_Unit onClosed;
+@property (nonatomic, assign) Action_Unit onClicked;
+@property (nonatomic, assign) Action_UnitDouble onPaid;
 + (instancetype)sharedInstance;
 - (void)loadAd:(NSString *)adUnitId;
 - (void)showAd:(BOOL)isTop;
@@ -50,7 +53,16 @@ static void SendUnityLog(NSString *format, ...) {
 }
 
 - (void)loadAd:(NSString *)adUnitId {
-    if (self.currentState == AdStateLoading) return;
+    if (self.currentState == AdStateLoaded && [self.unitId isEqualToString:adUnitId]) {
+        if (self.onLoaded) self.onLoaded(adUnitId.UTF8String);
+        return;
+    }
+    if (self.currentState != AdStateIdle) {
+        if (self.onFailed) self.onFailed(adUnitId.UTF8String, "Native banner is busy");
+        return;
+    }
+    self.unitId = adUnitId;
+    SendUnityLog(@"Loading banner %@", adUnitId);
     self.currentState = AdStateLoading;
 
     UIViewController *rootVC = UnityGetGLViewController();
@@ -64,7 +76,7 @@ static void SendUnityLog(NSString *format, ...) {
 
 - (void)showAd:(BOOL)isTop {
     if (self.currentState != AdStateLoaded || !self.currentNativeAd) return;
-    [self hideAd]; 
+    [self.currentAdLayout removeFromSuperview];
     
     UIViewController *rootVC = UnityGetGLViewController();
     UIView *rootView = rootVC.view;
@@ -193,7 +205,7 @@ static void SendUnityLog(NSString *format, ...) {
     
     [rootView addSubview:self.currentAdLayout];
     self.currentState = AdStateShowing;
-    if (self.onDisplayed) self.onDisplayed();
+    if (self.onDisplayed) self.onDisplayed(self.unitId.UTF8String);
 }
 
 - (void)hideAd {
@@ -207,38 +219,46 @@ static void SendUnityLog(NSString *format, ...) {
 
 - (void)closeTapped {
     [self hideAd];
-    if (self.onClosed) self.onClosed();
+    if (self.onClosed) self.onClosed(self.unitId.UTF8String);
 }
 
 - (void)adLoader:(GADAdLoader *)adLoader didReceiveNativeAd:(GADNativeAd *)nativeAd {
-    if (self.currentState == AdStateIdle) return; 
+    if (adLoader != self.adLoader || self.currentState != AdStateLoading) return;
+    NSString *unitId = self.unitId;
     self.currentNativeAd = nativeAd;
     self.currentState = AdStateLoaded;
     
-    __weak typeof(self) weakSelf = self;
+    __weak __typeof__(self) weakSelf = self;
+    // Earlier AdMob 13.x releases lack the paid-event delegate method.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     nativeAd.paidEventHandler = ^(GADAdValue * _Nonnull value) {
-        if (weakSelf.onPaid) weakSelf.onPaid([value.value doubleValue] * 0.000001);
+        if (weakSelf.onPaid) weakSelf.onPaid(unitId.UTF8String, [value.value doubleValue] * 0.000001);
     };
-    if (self.onLoaded) self.onLoaded();
+#pragma clang diagnostic pop
+    if (self.onLoaded) self.onLoaded(self.unitId.UTF8String);
 }
 
 - (void)adLoader:(GADAdLoader *)adLoader didFailToReceiveAdWithError:(NSError *)error {
+    if (adLoader != self.adLoader || self.currentState != AdStateLoading) return;
     self.currentState = AdStateIdle;
-    if (self.onFailed) self.onFailed([error.localizedDescription UTF8String]);
+    if (self.onFailed) self.onFailed(self.unitId.UTF8String, [error.localizedDescription UTF8String]);
 }
 
 - (void)nativeAdDidRecordClick:(GADNativeAd *)nativeAd {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (nativeAd != self.currentNativeAd) return;
         [self hideAd];
-        if (self.onClicked) self.onClicked();
-        if (self.onClosed) self.onClosed();
+        if (self.onClicked) self.onClicked(self.unitId.UTF8String);
+        if (self.onClosed) self.onClosed(self.unitId.UTF8String);
     });
 }
 @end
 
 extern "C" {
+    void NativeBanner_SetLogCallback(Action_String onLog) { g_onLogCallback = onLog; }
     void NativeBanner_SetCtaRate(int rate) { g_ctaClickRate = MAX(0, MIN(100, rate)); }
-    void NativeBanner_SetCallbacks(Action_Void onLoaded, Action_String onFailed, Action_Void onDisplayed, Action_Void onClosed, Action_Void onClicked, Action_Double onPaid, Action_String onLog) {
+    void NativeBanner_SetCallbacks(Action_Unit onLoaded, Action_UnitString onFailed, Action_Unit onDisplayed, Action_Unit onClosed, Action_Unit onClicked, Action_UnitDouble onPaid, Action_String onLog) {
         NativeBannerManager *mgr = [NativeBannerManager sharedInstance];
         mgr.onLoaded = onLoaded; mgr.onFailed = onFailed; mgr.onDisplayed = onDisplayed;
         mgr.onClosed = onClosed; mgr.onClicked = onClicked; mgr.onPaid = onPaid;
@@ -248,3 +268,4 @@ extern "C" {
     void NativeBanner_ShowAd(bool isTop) { [[NativeBannerManager sharedInstance] showAd:isTop]; }
     void NativeBanner_HideAd() { [[NativeBannerManager sharedInstance] hideAd]; }
 }
+#endif

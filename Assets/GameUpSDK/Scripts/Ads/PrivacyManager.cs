@@ -125,6 +125,8 @@ namespace GameUpSDK
             while (!Application.isFocused)
                 yield return null;
             yield return null;
+            yield return new WaitForSeconds(0.1f);
+            
 
             ATTrackingStatusBinding.AuthorizationTrackingStatus status = ATTrackingStatusBinding.GetAuthorizationTrackingStatus();
             if (status == ATTrackingStatusBinding.AuthorizationTrackingStatus.NOT_DETERMINED)
@@ -139,6 +141,11 @@ namespace GameUpSDK
                     status = ATTrackingStatusBinding.GetAuthorizationTrackingStatus();
                     if (status != ATTrackingStatusBinding.AuthorizationTrackingStatus.NOT_DETERMINED)
                         break;
+                }
+
+                if (status == ATTrackingStatusBinding.AuthorizationTrackingStatus.NOT_DETERMINED)
+                {
+                    ATTrackingStatusBinding.RequestAuthorizationTracking();
                 }
             }
 
