@@ -16,6 +16,13 @@
       "dependencies": {},
       "hash": "2a7ca0c87e4fb297e6fb504778004dcd12754900"
     },
+    "com.gounldyu.unity-ai-bridge": {
+      "version": "https://github.com/gounldyu119/Gounldyu-Unity-AI-Bridge.git",
+      "depth": 0,
+      "source": "git",
+      "dependencies": {},
+      "hash": "299daedd40d80d0f6e7a70c3dd6d137a9d5c2d18"
+    },
     "com.unity.2d.animation": {
       "version": "13.0.6",
       "depth": 1,
@@ -142,7 +149,7 @@
       "url": "https://packages.unity.com"
     },
     "com.unity.collab-proxy": {
-      "version": "2.13.6",
+      "version": "2.12.4",
       "depth": 0,
       "source": "registry",
       "dependencies": {},
@@ -218,7 +225,7 @@
     },
     "com.unity.nuget.mono-cecil": {
       "version": "1.11.6",
-      "depth": 3,
+      "depth": 1,
       "source": "registry",
       "dependencies": {},
       "url": "https://packages.unity.com"
@@ -228,6 +235,20 @@
       "depth": 1,
       "source": "registry",
       "dependencies": {},
+      "url": "https://packages.unity.com"
+    },
+    "com.unity.pipeline": {
+      "version": "1.2.0",
+      "depth": 0,
+      "source": "registry",
+      "dependencies": {
+        "com.unity.modules.imgui": "1.0.0",
+        "com.unity.nuget.mono-cecil": "1.11.6",
+        "com.unity.modules.uielements": "1.0.0",
+        "com.unity.modules.jsonserialize": "1.0.0",
+        "com.unity.modules.screencapture": "1.0.0",
+        "com.unity.nuget.newtonsoft-json": "3.0.2"
+      },
       "url": "https://packages.unity.com"
     },
     "com.unity.purchasing": {
@@ -275,7 +296,7 @@
       "url": "https://packages.unity.com"
     },
     "com.unity.timeline": {
-      "version": "1.8.13",
+      "version": "1.8.12",
       "depth": 0,
       "source": "registry",
       "dependencies": {

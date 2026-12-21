@@ -102,6 +102,11 @@ namespace GameUpSDK.Ads
                 _loads[id] = token;
                 int next = floorIndex + 1;
                 NativeOverlayAd.Load(id, new AdRequest(), new NativeAdOptions(), (ad, error) =>
+                {
+                    // Đọc lỗi NGAY trong callback native: AdError chỉ bọc con trỏ NSError mà plugin iOS không retain,
+                    // sang frame sau (MainThreadDispatcher) con trỏ đã bị giải phóng → crash GADUGetAdErrorMessage.
+                    string errorMessage = error?.GetMessage();
+                    bool hasError = error != null;
                     MainThreadDispatcher.Enqueue(() =>
                     {
                         // Destroy or Dispose invalidates pending callbacks, including failures.
@@ -110,10 +115,10 @@ namespace GameUpSDK.Ads
                             ad?.Destroy();
                             return;
                         }
-                        if (error != null || ad == null)
+                        if (hasError || ad == null)
                         {
                             ad?.Destroy();
-                            OnAdLoadFailed?.Invoke(where, error?.GetMessage() ?? "null_ad");
+                            OnAdLoadFailed?.Invoke(where, errorMessage ?? "null_ad");
                             if (_disposed || !_loads.TryGetValue(id, out current) || current != token) return;
                             _loads.Remove(id);
                             if (next < floors.Length) Request(where, next);
@@ -130,15 +135,21 @@ namespace GameUpSDK.Ads
                         {
                             if (IsLive(id, entry)) OnAdImpressionRecorded?.Invoke(entry.Where);
                         });
-                        ad.OnAdPaid += value => MainThreadDispatcher.Enqueue(() =>
+                        ad.OnAdPaid += value =>
                         {
-                            if (!IsLive(id, entry) || value == null) return;
-                            AdsEvent.RaiseImpressionDataReady(new AdImpressionData
+                            string adSource = AdmobAdSource.Read(ad.GetResponseInfo);
+                            MainThreadDispatcher.Enqueue(() =>
                             {
-                                AdNetwork = "Admob", Mediation = MediationProvider.Admob, AdUnit = id, InstanceName = entry.Where,
-                                AdFormat = "native_overlay", Revenue = value.Value / 1000000d
+                                if (!IsLive(id, entry) || value == null) return;
+                                AdsEvent.RaiseImpressionDataReady(new AdImpressionData
+                                {
+                                    AdNetwork = "Admob", Mediation = MediationProvider.Admob, DebugAdSource = adSource,
+                                    AdUnit = id, InstanceName = entry.Where,
+                                    AdFormat = "native_overlay", Revenue = value.Value / 1000000d,
+                                    Currency = value.CurrencyCode
+                                });
                             });
-                        });
+                        };
                         ad.OnAdFullScreenContentOpened += () => MainThreadDispatcher.Enqueue(() =>
                         {
                             if (!IsLive(id, entry) || entry.FullScreen) return;
@@ -152,7 +163,8 @@ namespace GameUpSDK.Ads
                             OnFullScreenClosed?.Invoke(entry.Where);
                         });
                         OnAdLoaded?.Invoke(where);
-                    }));
+                    });
+                });
                 return;
             }
             OnAdLoadFailed?.Invoke(where, "no_unit_id");

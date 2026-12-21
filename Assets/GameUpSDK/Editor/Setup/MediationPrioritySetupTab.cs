@@ -3,6 +3,7 @@ using UnityEditor;
 using UnityEngine;
 using GameUpSDK.Ads;
 using GameUpSDK;
+using GameUpSDK.Installer;
 
 namespace GameUpSDK.Editor.Setup
 {

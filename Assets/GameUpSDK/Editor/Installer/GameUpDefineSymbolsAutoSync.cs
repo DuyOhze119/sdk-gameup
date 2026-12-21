@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.Build;
 using UnityEditor.Compilation;
 using UnityEditor.PackageManager;
 using UnityEngine;
@@ -36,26 +37,14 @@ namespace GameUpSDK.Installer
         private const string AppmetricaDepsDefine = GUDefinetion.AppMetricaDepsInstalled;
         private const string AdjustDepsDefine = GUDefinetion.AdjustDepsInstalled;
 
-        private const string SessionThrottleKey = "GameUpSDK_DefinesAutoSync_Throttled";
+        /// <summary>
+        /// Chống lặp khi SetDefine gây recompile. Phải là biến static chứ không phải SessionState: domain reload xoá delayCall đang chờ,
+        /// cờ nằm trong SessionState sẽ kẹt ở true và auto-sync tắt tới khi mở lại Unity.
+        /// </summary>
+        private static bool _isSyncScheduled;
 
         private const string GameAnalyticsRuntimeAsmdefAssetPath = "Assets/GameAnalytics/Plugins/GameAnalyticsSDK.asmdef";
         private const string GameAnalyticsMarkerScriptPath = "Assets/GameAnalytics/Plugins/Scripts/GameAnalytics.cs";
-
-        private const string GameAnalyticsRuntimeAsmdefJson =
-            "{\n" +
-            "    \"name\": \"GameAnalyticsSDK\",\n" +
-            "    \"rootNamespace\": \"GameAnalyticsSDK\",\n" +
-            "    \"references\": [],\n" +
-            "    \"includePlatforms\": [],\n" +
-            "    \"excludePlatforms\": [],\n" +
-            "    \"allowUnsafeCode\": false,\n" +
-            "    \"overrideReferences\": false,\n" +
-            "    \"precompiledReferences\": [],\n" +
-            "    \"autoReferenced\": true,\n" +
-            "    \"defineConstraints\": [],\n" +
-            "    \"versionDefines\": [],\n" +
-            "    \"noEngineReferences\": false\n" +
-            "}\n";
 
         static GameUpDefineSymbolsAutoSync()
         {
@@ -107,14 +96,14 @@ namespace GameUpSDK.Installer
         private static void TrySyncSoon()
         {
             // Throttle trong cùng session để tránh loop khi SetDefine trigger recompile.
-            if (SessionState.GetBool(SessionThrottleKey, false))
+            if (_isSyncScheduled)
                 return;
 
-            SessionState.SetBool(SessionThrottleKey, true);
+            _isSyncScheduled = true;
             EditorApplication.delayCall += () =>
             {
                 // Cho phép chạy lại sau 1 nhịp nếu có sự kiện tiếp theo
-                SessionState.SetBool(SessionThrottleKey, false);
+                _isSyncScheduled = false;
                 if (EditorApplication.isCompiling)
                 {
                     // Nếu vẫn đang compile, thử lại ở tick sau.
@@ -196,12 +185,19 @@ namespace GameUpSDK.Installer
             string asmdefFull = Path.Combine(dataPath, "GameAnalytics", "Plugins", "GameAnalyticsSDK.asmdef");
             if (File.Exists(asmdefFull))
             {
+                string current = File.ReadAllText(asmdefFull);
+                string upgraded = GameAnalyticsAsmdef.AddMediationReferences(current);
+                if (upgraded != current)
+                {
+                    File.WriteAllText(asmdefFull, upgraded);
+                    AssetDatabase.ImportAsset(GameAnalyticsRuntimeAsmdefAssetPath, ImportAssetOptions.ForceUpdate);
+                }
                 message = "GameAnalytics runtime asmdef đã tồn tại: " + GameAnalyticsRuntimeAsmdefAssetPath;
                 return true;
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(asmdefFull) ?? "");
-            File.WriteAllText(asmdefFull, GameAnalyticsRuntimeAsmdefJson);
+            File.WriteAllText(asmdefFull, GameAnalyticsAsmdef.DefaultJson);
             AssetDatabase.ImportAsset(GameAnalyticsRuntimeAsmdefAssetPath, ImportAssetOptions.ForceUpdate);
             createdNewAsmdef = true;
             message =
@@ -219,7 +215,7 @@ namespace GameUpSDK.Installer
             if (string.IsNullOrEmpty(define))
                 return false;
 
-            string symbols = PlayerSettings.GetScriptingDefineSymbolsForGroup(BuildTargetGroup.Android);
+            string symbols = PlayerSettings.GetScriptingDefineSymbols(NamedBuildTarget.FromBuildTargetGroup(BuildTargetGroup.Android));
             // So khớp từng symbol thay vì Contains: tránh khớp nhầm khi define là chuỗi con của define khác.
             foreach (string symbol in symbols.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
             {
@@ -236,7 +232,7 @@ namespace GameUpSDK.Installer
             {
                 try
                 {
-                    string current = PlayerSettings.GetScriptingDefineSymbolsForGroup(group);
+                    string current = PlayerSettings.GetScriptingDefineSymbols(NamedBuildTarget.FromBuildTargetGroup(group));
                     var list = new List<string>(
                         current.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries));
 
@@ -262,7 +258,7 @@ namespace GameUpSDK.Installer
                         .Distinct()
                         .ToList();
 
-                    PlayerSettings.SetScriptingDefineSymbolsForGroup(group, string.Join(";", normalized));
+                    PlayerSettings.SetScriptingDefineSymbols(NamedBuildTarget.FromBuildTargetGroup(group), string.Join(";", normalized));
                 }
                 catch
                 {

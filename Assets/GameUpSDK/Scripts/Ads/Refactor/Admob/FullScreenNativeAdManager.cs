@@ -15,6 +15,12 @@ namespace GameUpSDK
         private bool _initialized;
 #endif
 
+        // Chặn show chồng: gọi show 2 lần liền từng làm Java remove ra ad null → NPE (Crashlytics
+        // UnityNativeFullScreen.java renderFullScreenAd). Java luôn bắn onAdClosed sau mỗi lần showAd
+        // (kể cả khi bỏ qua vì ad null / activity destroyed) nên cờ này luôn được reset.
+        // iOS cũng cần: showAd chồng sẽ gỡ ad cũ mà không báo closed → mất onSuccess của lần show trước.
+        private bool _isShowing;
+
         // Lưu vết vị trí và ID đang hiển thị trên màn hình
         private string _currentShowingUnitId;
         private string _currentShowingWhere;
@@ -24,14 +30,15 @@ namespace GameUpSDK
         public event Action<string, string> OnAdLoadFailedEvent;
         public event Action<string, string> OnAdClosedEvent;
         public event Action<string, string> OnAdDisplayedEvent;
-        public event Action<string, string, double> OnAdPaidEvent;
+        /// <summary>unitId, where, giá trị (đơn vị tiền tệ, không phải micros), mã tiền tệ ISO 4217.</summary>
+        public event Action<string, string, double, string> OnAdPaidEvent;
         public event Action<string, string> OnAdLogEvent; // Sự kiện Log mở rộng nếu cần dùng ở UI
 
 #if UNITY_IOS && !UNITY_EDITOR && ADMOB_DEPENDENCIES_INSTALLED
         public delegate void NativeAdLoadedDelegate(string unitId);
         public delegate void NativeAdFailedDelegate(string unitId, string error);
         public delegate void NativeAdClosedDelegate(string unitId);
-        public delegate void NativeAdPaidDelegate(string unitId, double value);
+        public delegate void NativeAdPaidDelegate(string unitId, double value, string currency);
         public delegate void NativeAdLogDelegate(string unitId, string message);
 
         [DllImport("__Internal")]
@@ -57,7 +64,7 @@ namespace GameUpSDK
         private static void OnIosAdClosed(string unitId) { if (Instance != null) Instance.HandleAdClosed(unitId); }
 
         [AOT.MonoPInvokeCallback(typeof(NativeAdPaidDelegate))]
-        private static void OnIosAdPaid(string unitId, double value) { if (Instance != null) Instance.HandleAdPaid(unitId, value); }
+        private static void OnIosAdPaid(string unitId, double value, string currency) { if (Instance != null) Instance.HandleAdPaid(unitId, value, currency); }
 
         [AOT.MonoPInvokeCallback(typeof(NativeAdLogDelegate))]
         private static void OnIosAdLog(string unitId, string message) { if (Instance != null) Instance.HandleAdLog(unitId, message); }
@@ -81,11 +88,11 @@ namespace GameUpSDK
             [Preserve] public void onAdLoaded() => _manager.HandleAdLoaded(_unitId);
             [Preserve] public void onAdFailedToLoad(string error) => _manager.HandleAdFailedToLoad(_unitId, error);
             [Preserve] public void onAdClosed() => _manager.HandleAdClosed(_unitId);
-            [Preserve] public void onAdPaid(double value) => _manager.HandleAdPaid(_unitId, value);
+            [Preserve] public void onAdPaid(double value, string currency) => _manager.HandleAdPaid(_unitId, value, currency);
             [Preserve] public void onLog(string message) => _manager.HandleAdLog(_unitId, message);
         }
-
 #endif
+
         private void Awake()
         {
             DontDestroyOnLoad(gameObject);
@@ -123,21 +130,32 @@ namespace GameUpSDK
 #endif
         }
 
-        public void ShowFullScreenAd(string adUnit, string where)
+        /// <returns>true nếu đã đẩy lệnh show xuống native — khi đó <see cref="OnAdClosedEvent"/> chắc chắn sẽ bắn.</returns>
+        public bool ShowFullScreenAd(string adUnit, string where)
         {
-            if (IsAdReady(adUnit))
+            if (_isShowing)
             {
-                _currentShowingUnitId = adUnit;
-                _currentShowingWhere = where;
-                HandleAdDisplayed(adUnit, where);
+                Debug.LogWarning($"[GameUp-FullScreenNative] ShowFullScreenAd bỏ qua ({where}): đang có native full-screen hiển thị.");
+                return false;
+            }
+
+            if (!IsAdReady(adUnit))
+            {
+                RequestAd(adUnit);
+                return false;
+            }
+
+            _isShowing = true;
+            _currentShowingUnitId = adUnit;
+            _currentShowingWhere = where;
+            HandleAdDisplayed(adUnit, where);
 
 #if UNITY_ANDROID && !UNITY_EDITOR
-                bridgeClass.CallStatic("showAd", currentActivity, adUnit);
+            bridgeClass.CallStatic("showAd", currentActivity, adUnit);
 #elif UNITY_IOS && !UNITY_EDITOR && ADMOB_DEPENDENCIES_INSTALLED
-                _iosShowNativeAd(adUnit);
+            _iosShowNativeAd(adUnit);
 #endif
-            }
-            else RequestAd(adUnit);
+            return true;
         }
 
         public void ForceCloseAd()
@@ -152,11 +170,16 @@ namespace GameUpSDK
         internal void HandleAdLoaded(string unitId) => MainThreadDispatcher.Enqueue(() => OnAdLoadedEvent?.Invoke(unitId));
         internal void HandleAdFailedToLoad(string unitId, string error) => MainThreadDispatcher.Enqueue(() => OnAdLoadFailedEvent?.Invoke(unitId, error));
         internal void HandleAdDisplayed(string unitId, string where) => MainThreadDispatcher.Enqueue(() => OnAdDisplayedEvent?.Invoke(unitId, where));
-        internal void HandleAdClosed(string unitId) => MainThreadDispatcher.Enqueue(() => OnAdClosedEvent?.Invoke(unitId, _currentShowingWhere));
-        internal void HandleAdPaid(string unitId, double value) => MainThreadDispatcher.Enqueue(() => OnAdPaidEvent?.Invoke(unitId, _currentShowingWhere, value));
+        internal void HandleAdClosed(string unitId) => MainThreadDispatcher.Enqueue(() =>
+        {
+            _isShowing = false;
+            OnAdClosedEvent?.Invoke(unitId, _currentShowingWhere);
+        });
+        internal void HandleAdPaid(string unitId, double value, string currency) =>
+            MainThreadDispatcher.Enqueue(() => OnAdPaidEvent?.Invoke(unitId, _currentShowingWhere, value, currency));
 
         internal void HandleAdLog(string unitId, string message) => MainThreadDispatcher.Enqueue(() => {
-            Debug.Log($"<color=#00FF00>[GameUp-FullScreenNative ({unitId})]</color> {message}");
+            Debug.Log($"[FullScreenNative] ({unitId}) {message}");
             OnAdLogEvent?.Invoke(unitId, message);
         });
     }

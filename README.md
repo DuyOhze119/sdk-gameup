@@ -2,18 +2,38 @@
 
 SDK tích hợp Quảng cáo (Ads) và Analytics cho game Unity, hỗ trợ:
 
-- **Ads**: IronSource/LevelPlay hoặc AdMob (Banner, Interstitial, Rewarded Video, App Open) với hỗ trợ **Multi IDs theo placement (`where`)**
-- **Analytics**: Firebase Analytics + AppsFlyer MMP; tùy chọn **GameAnalytics** (progression level/wave, design events) và **Facebook SDK** (bootstrap + purchase event) qua installer
+- **Ads**: AdMob, AppLovin MAX, IronSource/LevelPlay — dùng riêng hoặc chạy song song (Banner, Interstitial, Rewarded Video, App Open) với hỗ trợ **Multi IDs theo placement (`where`)**
+- **Analytics**: Firebase Analytics + MMP (AppsFlyer hoặc Adjust); tùy chọn **GameAnalytics** (progression level/wave, design events) và **Facebook SDK** (bootstrap + purchase event) qua installer
 - **Remote Config**: Firebase Remote Config với auto-sync
 
-**Unity**: 2022.3+  |  **Package**: `com.ohze.gameup.sdk`
+**Unity**: 6000.0+  |  **Package**: `com.ohze.gameup.sdk`
 
-## Cập nhật gần đây (v1.2.1)
+## Cập nhật gần đây (v2.2.1)
 
-- `package.json` cập nhật lên **1.2.1** và mở rộng metadata theo hướng tích hợp Facebook SDK.
-- `AdsManager` bổ sung/chuẩn hóa luồng **preload sau init** (`RequestAll()`), readiness check theo placement (`Is*ReadyForPlacement`) và callback request-fail (`onRqFail`) cho các API show.
-- Bổ sung API **Collapsible Banner** (`RequestCollapsibleBanner`, `ShowCollapsibleBanner`) cùng overload gọi theo `whereId`.
-- Consent/GDPR được đẩy sớm từ `Awake()` qua `PrivacyManager.Instance.BeginPrivacyFlow(SetAfterCheckGDPR)`; có overload `SetAfterCheckGDPR(bool isConsent)` để forward trạng thái consent cho network hỗ trợ.
+- AppLovin MAX chạy song song AdMob, cài một nút kèm 9 adapter mặc định: AdMob, BIGO Ads, InMobi, Liftoff Monetize, Meta, Mintegral, Moloco, Pangle, Unity Ads.
+- Cập nhật Google Mobile Ads, plugin MAX và adapter bằng một nút; build APK test với ID mẫu của Google.
+- Sửa doanh thu native iOS bị ghi thấp hơn thực tế 1.000.000 lần, crash native full-screen Android, mất thưởng rewarded, banner chồng nhau khi chạy nhiều mediation.
+
+Chi tiết: [CHANGELOG](Assets/GameUpSDK/CHANGELOG.md).
+
+## Nâng cấp dự án cũ lên 2.2.1
+
+Namespace, tên asmdef, menu và đường dẫn `Assets/SDK` không đổi, nên code game gọi `AdsManager` / `GameUpAnalytics` giữ nguyên. Google Mobile Ads 10.7 / 11.0 và MAX 8.6 đang cài vẫn compile được; có thể nâng SDK trước, nâng SDK bên thứ ba sau.
+
+1. Commit project.
+2. **Package Manager** → GameUp SDK → **Update**, đợi compile xong.
+3. Đang từ bản trước 2.1.0: **GameUp SDK → Setup** → **Migrate dữ liệu từ Prefab → ScriptableObject**.
+4. **GameUp SDK → Setup** → tab **Cài đặt chung & Thứ tự ưu tiên**: đưa **Native CTA Click Rate** về **0** (game cũ thường đang lưu 30), rồi **Lưu cấu hình**. Trên Firebase console, đưa `native_cta_click_rate` về 0.
+5. **GameUp SDK → Update Ad SDKs (AdMob + MAX + adapters)** để nâng SDK quảng cáo.
+6. Cần MAX: **GameUp SDK → Cài AppLovin MAX + adapter mặc định**, rồi điền SDK Key và ad unit ở **Setup → MAX Mediation**. MAX vừa cài nằm cuối thứ tự ưu tiên.
+7. Test trên máy thật trước khi phát hành.
+
+**Số liệu sẽ đổi sau khi cập nhật:**
+
+- Firebase `ad_impression`: `ad_format` là định dạng thật (`banner`, `interstitial`…), placement chuyển sang tham số `placement`. Báo cáo / audience lọc theo giá trị cũ cần sửa.
+- Doanh thu native iOS tăng vọt vì trước đây bị ghi thiếu.
+
+**Code cần sửa** chỉ khi game tự nghe `FullScreenNativeAdManager.OnAdPaidEvent`: event có thêm tham số thứ tư là mã tiền tệ.
 
 ---
 
@@ -93,7 +113,9 @@ Auto-sync sau compile cũng gọi bước tạo asmdef nội bộ, nhưng chạy
 
 | Package | Version | Ghi chú |
 |---|---|---|
-| Google Mobile Ads (AdMob) | 10.7.0 | Cần khi dùng App Open Ads hoặc chọn Primary Mediation = AdMob |
+| Google Mobile Ads (AdMob) | 11.5.0 | Mạng quảng cáo mặc định |
+| AppLovin MAX | 8.7.1 | Chạy riêng hoặc song song AdMob; adapter cài ở tab **MAX Mediation** |
+| Adjust SDK | 5.8.0 | MMP thay thế AppsFlyer |
 | AppsFlyer Attribution SDK | 6.17.81 | Attribution & MMP |
 | GameAnalytics SDK | 7.10.6 (unitypackage) | Tùy chọn — progression / funnels; cài qua installer hoặc [tài liệu GA Unity](https://docs.gameanalytics.com/event-tracking-and-integrations/sdks-and-collection-api/game-engine-sdks/unity/) |
 | Facebook Unity SDK | 18.0.0 (unitypackage) | Tùy chọn — bootstrap Facebook runtime + mirror purchase event trên Android/iOS |
@@ -123,6 +145,9 @@ Auto-sync sau compile cũng gọi bước tạo asmdef nội bộ, nhưng chạy
 |---|---|
 | **GameUp SDK → Setup Dependencies** | Mở cửa sổ cài đặt package phụ thuộc |
 | **GameUp SDK → Setup** | Mở cửa sổ cấu hình keys |
+| **GameUp SDK → Cài AppLovin MAX + adapter mặc định** | Cài plugin MAX và 9 adapter mặc định |
+| **GameUp SDK → Update Ad SDKs (AdMob + MAX + adapters)** | Nâng SDK quảng cáo lên bản mới nhất dùng chung được với nhau |
+| **GameUp SDK → Bản test quảng cáo** | Build APK test với ID mẫu của Google |
 | **GameUp SDK → Reset Setup Status** | Reset trạng thái để mở lại installer vào lần load tiếp theo |
 | **GameUp SDK → Ensure GameAnalytics runtime asmdef** | Tạo `GameAnalyticsSDK.asmdef` khi GA import thiếu asmdef (bản `.unitypackage` cũ) |
 | **GameUp SDK → Sync Define Symbols** | Đồng bộ mọi define dependency (Firebase, AppsFlyer, GameAnalytics, mediation, `GAMEUP_SDK_DEPS_READY`) theo package thực tế |
@@ -576,6 +601,7 @@ Các key phải đặt **đúng tên** trên Firebase Remote Config console đ�
 | `enable_rate_app` | Boolean | `false` | `true` = hiện popup Rate App |
 | `level_start_show_rate_app` | Number (int) | `5` | Level bắt đầu hiện Rate App |
 | `no_internet_popup_enable` | Boolean | `true` | `true` = hiện popup yêu cầu kết nối Internet |
+| `native_cta_click_rate` | Number | `0` | Để `0`. Lớn hơn 0 là ép bấm nhầm quảng cáo, vi phạm chính sách AdMob |
 
 > **Ưu tiên `enable_banner`**: Remote Config `enable_banner = false` sẽ tắt hoàn toàn Banner, kể cả khi `showBannerAfterInit = true` trong Inspector của `AdsManager`.
 

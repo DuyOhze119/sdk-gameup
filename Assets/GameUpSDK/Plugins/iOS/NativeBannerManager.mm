@@ -8,11 +8,12 @@ extern "C" UIViewController* UnityGetGLViewController(void);
 typedef void (*Action_Unit)(const char* unitId);
 typedef void (*Action_UnitString)(const char* unitId, const char* error);
 typedef void (*Action_String)(const char* error);
-typedef void (*Action_UnitDouble)(const char* unitId, double value);
+typedef void (*Action_UnitPaid)(const char* unitId, double value, const char* currency);
 
 typedef NS_ENUM(NSInteger, AdState) { AdStateIdle, AdStateLoading, AdStateLoaded, AdStateShowing };
 
-static int g_ctaClickRate = 100;
+// Each format owns its rate; NativeAdConfigBridge updates both setters.
+static int g_ctaClickRate = 0;
 static Action_String g_onLogCallback = NULL;
 
 static void SendUnityLog(NSString *format, ...) {
@@ -23,8 +24,8 @@ static void SendUnityLog(NSString *format, ...) {
 }
 
 @interface NativeBannerManager : NSObject <GADNativeAdLoaderDelegate, GADNativeAdDelegate>
-@property (nonatomic, copy) NSString *unitId;
 @property (nonatomic, strong) GADAdLoader *adLoader;
+@property (nonatomic, copy) NSString *currentUnitId;
 @property (nonatomic, strong) GADNativeAd *currentNativeAd;
 @property (nonatomic, strong) UIView *currentAdLayout;
 @property (nonatomic, assign) AdState currentState;
@@ -33,7 +34,7 @@ static void SendUnityLog(NSString *format, ...) {
 @property (nonatomic, assign) Action_Unit onDisplayed;
 @property (nonatomic, assign) Action_Unit onClosed;
 @property (nonatomic, assign) Action_Unit onClicked;
-@property (nonatomic, assign) Action_UnitDouble onPaid;
+@property (nonatomic, assign) Action_UnitPaid onPaid;
 + (instancetype)sharedInstance;
 - (void)loadAd:(NSString *)adUnitId;
 - (void)showAd:(BOOL)isTop;
@@ -53,17 +54,9 @@ static void SendUnityLog(NSString *format, ...) {
 }
 
 - (void)loadAd:(NSString *)adUnitId {
-    if (self.currentState == AdStateLoaded && [self.unitId isEqualToString:adUnitId]) {
-        if (self.onLoaded) self.onLoaded(adUnitId.UTF8String);
-        return;
-    }
-    if (self.currentState != AdStateIdle) {
-        if (self.onFailed) self.onFailed(adUnitId.UTF8String, "Native banner is busy");
-        return;
-    }
-    self.unitId = adUnitId;
-    SendUnityLog(@"Loading banner %@", adUnitId);
+    if (self.currentState == AdStateLoading) return;
     self.currentState = AdStateLoading;
+    self.currentUnitId = adUnitId;
 
     UIViewController *rootVC = UnityGetGLViewController();
     GADNativeAdViewAdOptions *viewOptions = [[GADNativeAdViewAdOptions alloc] init];
@@ -76,7 +69,9 @@ static void SendUnityLog(NSString *format, ...) {
 
 - (void)showAd:(BOOL)isTop {
     if (self.currentState != AdStateLoaded || !self.currentNativeAd) return;
+    // Remove the old layout without clearing the loaded ad.
     [self.currentAdLayout removeFromSuperview];
+    self.currentAdLayout = nil;
     
     UIViewController *rootVC = UnityGetGLViewController();
     UIView *rootView = rootVC.view;
@@ -205,7 +200,7 @@ static void SendUnityLog(NSString *format, ...) {
     
     [rootView addSubview:self.currentAdLayout];
     self.currentState = AdStateShowing;
-    if (self.onDisplayed) self.onDisplayed(self.unitId.UTF8String);
+    if (self.onDisplayed) self.onDisplayed([self.currentUnitId UTF8String]);
 }
 
 - (void)hideAd {
@@ -214,43 +209,48 @@ static void SendUnityLog(NSString *format, ...) {
         self.currentAdLayout = nil;
     }
     self.currentNativeAd = nil;
+    self.currentUnitId = nil;
     self.currentState = AdStateIdle;
 }
 
 - (void)closeTapped {
+    NSString *unitId = self.currentUnitId;
     [self hideAd];
-    if (self.onClosed) self.onClosed(self.unitId.UTF8String);
+    if (self.onClosed && unitId) self.onClosed([unitId UTF8String]);
 }
 
 - (void)adLoader:(GADAdLoader *)adLoader didReceiveNativeAd:(GADNativeAd *)nativeAd {
     if (adLoader != self.adLoader || self.currentState != AdStateLoading) return;
-    NSString *unitId = self.unitId;
     self.currentNativeAd = nativeAd;
     self.currentState = AdStateLoaded;
     
-    __weak __typeof__(self) weakSelf = self;
+    NSString *unitId = self.currentUnitId;
+    __weak typeof(self) weakSelf = self;
     // Earlier AdMob 13.x releases lack the paid-event delegate method.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     nativeAd.paidEventHandler = ^(GADAdValue * _Nonnull value) {
-        if (weakSelf.onPaid) weakSelf.onPaid(unitId.UTF8String, [value.value doubleValue] * 0.000001);
+        // GADAdValue.value đã là đơn vị tiền tệ (0.005 = $0.005), KHÔNG phải micros như Android.
+        if (weakSelf.onPaid) weakSelf.onPaid([unitId UTF8String], [value.value doubleValue], [value.currencyCode UTF8String]);
     };
 #pragma clang diagnostic pop
-    if (self.onLoaded) self.onLoaded(self.unitId.UTF8String);
+    if (self.onLoaded) self.onLoaded([unitId UTF8String]);
 }
 
 - (void)adLoader:(GADAdLoader *)adLoader didFailToReceiveAdWithError:(NSError *)error {
     if (adLoader != self.adLoader || self.currentState != AdStateLoading) return;
     self.currentState = AdStateIdle;
-    if (self.onFailed) self.onFailed(self.unitId.UTF8String, [error.localizedDescription UTF8String]);
+    if (self.onFailed) self.onFailed([self.currentUnitId UTF8String], [error.localizedDescription UTF8String]);
 }
 
 - (void)nativeAdDidRecordClick:(GADNativeAd *)nativeAd {
+    if (nativeAd != self.currentNativeAd) return;
+    NSString *unitId = self.currentUnitId;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (nativeAd != self.currentNativeAd) return;
         [self hideAd];
-        if (self.onClicked) self.onClicked(self.unitId.UTF8String);
-        if (self.onClosed) self.onClosed(self.unitId.UTF8String);
+        if (self.onClicked) self.onClicked([unitId UTF8String]);
+        if (self.onClosed) self.onClosed([unitId UTF8String]);
     });
 }
 @end
@@ -258,7 +258,7 @@ static void SendUnityLog(NSString *format, ...) {
 extern "C" {
     void NativeBanner_SetLogCallback(Action_String onLog) { g_onLogCallback = onLog; }
     void NativeBanner_SetCtaRate(int rate) { g_ctaClickRate = MAX(0, MIN(100, rate)); }
-    void NativeBanner_SetCallbacks(Action_Unit onLoaded, Action_UnitString onFailed, Action_Unit onDisplayed, Action_Unit onClosed, Action_Unit onClicked, Action_UnitDouble onPaid, Action_String onLog) {
+    void NativeBanner_SetCallbacks(Action_Unit onLoaded, Action_UnitString onFailed, Action_Unit onDisplayed, Action_Unit onClosed, Action_Unit onClicked, Action_UnitPaid onPaid, Action_String onLog) {
         NativeBannerManager *mgr = [NativeBannerManager sharedInstance];
         mgr.onLoaded = onLoaded; mgr.onFailed = onFailed; mgr.onDisplayed = onDisplayed;
         mgr.onClosed = onClosed; mgr.onClicked = onClicked; mgr.onPaid = onPaid;

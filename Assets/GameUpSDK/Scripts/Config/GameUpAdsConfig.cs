@@ -91,6 +91,12 @@ namespace GameUpSDK.Ads
         [Tooltip("Hashed device ID cho UMP (UMP in ra trong log lần chạy đầu). KHÁC với testDevices ở trên — cái đó dùng cho ad request.")]
         public List<string> umpTestDeviceHashedIds = new List<string>();
 
+        [Header("Preload sau init")]
+        [Tooltip("Giãn cách (giây, realtime) giữa lệnh load của từng format ngay sau khi AdMob init " +
+                 "(AppOpen → Inter → Rewarded → Banner → Native → NativeOverlay). 0 = load tất cả cùng một frame như cũ.")]
+        [Min(0f)]
+        public float preloadStaggerSeconds = 0.5f;
+
         public AdUnitConfigSet units = new AdUnitConfigSet();
         public NativeOverlayOptions nativeOverlayOptions = new NativeOverlayOptions();
     }
@@ -98,11 +104,32 @@ namespace GameUpSDK.Ads
     [Serializable]
     public class MaxAdsSettings
     {
-        [Tooltip("SDK Key của AppLovin MAX.")]
+        [Tooltip("SDK Key của AppLovin MAX. Được đồng bộ sang AppLovinSettings.asset khi bấm Save và trước khi build.")]
         public string sdkKey;
 
         [Tooltip("Mở Mediation Debugger ngay sau khi init (chỉ dùng khi debug).")]
         public bool showMediationDebugger;
+
+        [Tooltip("Log chi tiết của MAX (chỉ dùng khi debug).")]
+        public bool verboseLogging;
+
+        [Tooltip("Danh sách device test (GAID / IDFA) để nhận test ads từ MAX.")]
+        public List<string> testDevices = new List<string>();
+
+        [Header("Preload sau init")]
+        [Tooltip("Giãn cách (giây, realtime) giữa lệnh load của từng format ngay sau khi MAX init " +
+                 "(AppOpen → Inter → Rewarded → Banner). 0 = load tất cả cùng một frame.")]
+        [Min(0f)]
+        public float preloadStaggerSeconds = 0.5f;
+
+        [Header("Banner")]
+        [Tooltip("Màu nền banner. MAX yêu cầu nền đục để banner hoạt động đầy đủ; alpha = 0 thì không đặt nền.")]
+        public Color bannerBackgroundColor = Color.black;
+
+        [Header("IAP")]
+        [Tooltip("Gửi lượt mua thẳng cho AppLovin. Chỉ bật khi chạy campaign AppLovin mà MMP KHÔNG chuyển event mua sang AppLovin; " +
+                 "bật cả hai là đếm đôi doanh thu.")]
+        public bool trackPurchasesToAppLovin;
 
         public AdUnitConfigSet units = new AdUnitConfigSet();
     }
@@ -135,8 +162,9 @@ namespace GameUpSDK.Ads
         public List<MediationProvider> mediationPriority = new List<MediationProvider>
             { MediationProvider.Admob, MediationProvider.Max, MediationProvider.IronSource };
 
-        [Tooltip("Tỉ lệ (%) biến toàn bộ vùng Native Ad thành CTA. Remote Config native_cta_click_rate ghi đè giá trị này.")]
-        [Range(0, 100)] public int nativeCtaClickRate = 30;
+        [Tooltip("Tỉ lệ (%) biến toàn bộ vùng Native Ad thành CTA. Remote Config native_cta_click_rate ghi đè giá trị này. " +
+                 "Lớn hơn 0 là ép bấm nhầm, vi phạm chính sách AdMob.")]
+        [Range(0, 100)] public int nativeCtaClickRate;
 
         [Tooltip("Cho phép App Open Ad hiện ở lần mở app đầu tiên (cold start). Tắt = AOA chỉ hiện khi " +
                  "user quay lại app sau khi đã đưa xuống nền — an toàn hơn về chính sách AdMob.")]

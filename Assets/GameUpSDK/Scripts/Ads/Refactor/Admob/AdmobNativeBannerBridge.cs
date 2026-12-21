@@ -23,13 +23,13 @@ namespace GameUpSDK.Ads
         [DllImport("__Internal")] private static extern void NativeBanner_ShowAd([MarshalAs(UnmanagedType.I1)] bool isTop);
         [DllImport("__Internal")] private static extern void NativeBanner_HideAd();
         [DllImport("__Internal")] private static extern void NativeBanner_SetCallbacks(
-            Action_Unit onLoaded, Action_UnitString onFailed, Action_Unit onDisplayed, Action_Unit onClosed, Action_Unit onClicked, Action_UnitDouble onPaid, Action_String onLog);
+            Action_Unit onLoaded, Action_UnitString onFailed, Action_Unit onDisplayed, Action_Unit onClosed, Action_Unit onClicked, Action_UnitPaid onPaid, Action_String onLog);
 
         // Mọi callback mang theo adUnitId (khớp typedef trong NativeBannerManager.mm) để không phải
         // đoán bằng biến static "unit đang xử lý" nữa.
         delegate void Action_Unit(string adUnitId);
         delegate void Action_UnitString(string adUnitId, string error);
-        delegate void Action_UnitDouble(string adUnitId, double value);
+        delegate void Action_UnitPaid(string adUnitId, double value, string currency);
         delegate void Action_String(string message);
 #endif
 
@@ -86,8 +86,8 @@ namespace GameUpSDK.Ads
                 onDisplayed: () => { MainThreadDispatcher.Enqueue(() => NotifyAdDisplayed(where)); },
                 onClosed: () => { MainThreadDispatcher.Enqueue(() => { _isLoaded[unitId] = false; NotifyAdClosed(where); OnCollapsedNativeBanner?.Invoke(where); Load(where);}); },
                 onClicked: () => { MainThreadDispatcher.Enqueue(() => { }); },
-                onPaid: (val) => { MainThreadDispatcher.Enqueue(() => TrackRevenue(unitId, where, "NativeBanner_Android", val)); },
-                onLog: (msg) => { MainThreadDispatcher.Enqueue(() => Debug.Log($"<color=#00FF00>[GameUp-NativeBanner]</color> {msg}")); }
+                onPaid: (val, currency) => { MainThreadDispatcher.Enqueue(() => TrackRevenue(unitId, where, "NativeBanner_Android", val, currency)); },
+                onLog: (msg) => { MainThreadDispatcher.Enqueue(() => Debug.Log("[NativeBanner] " + msg)); }
             );
             _proxies[unitId] = proxy;
             _nativeManager.Call("loadAd", _currentActivity, unitId, proxy);
@@ -105,6 +105,7 @@ namespace GameUpSDK.Ads
 
             if (IsAvailable(where))
             {
+                MarkShown(unitId, where);
 #if UNITY_ANDROID && !UNITY_EDITOR && ADMOB_DEPENDENCIES_INSTALLED
                 if (_proxies.TryGetValue(unitId, out var proxy))
                 {
@@ -142,10 +143,10 @@ namespace GameUpSDK.Ads
             private readonly Action _onDisplayed;
             private readonly Action _onClosed;
             private readonly Action _onClicked;
-            private readonly Action<double> _onPaid;
+            private readonly Action<double, string> _onPaid;
             private readonly Action<string> _onLog;
 
-            public NativeAdCallbackProxy(Action onLoaded, Action<string> onFailed, Action onDisplayed, Action onClosed, Action onClicked, Action<double> onPaid, Action<string> onLog)
+            public NativeAdCallbackProxy(Action onLoaded, Action<string> onFailed, Action onDisplayed, Action onClosed, Action onClicked, Action<double, string> onPaid, Action<string> onLog)
                 : base("com.gameup.ads.NativeBannerManager$AdCallback")
             {
                 _onLoaded = onLoaded;
@@ -162,7 +163,7 @@ namespace GameUpSDK.Ads
             [Preserve] public void onDisplayed() => _onDisplayed?.Invoke();
             [Preserve] public void onClosed() => _onClosed?.Invoke();
             [Preserve] public void onClicked() => _onClicked?.Invoke();
-            [Preserve] public void onPaid(double value) => _onPaid?.Invoke(value);
+            [Preserve] public void onPaid(double value, string currency) => _onPaid?.Invoke(value, currency);
             [Preserve] public void onLog(string message) => _onLog?.Invoke(message);
         }
 #endif
@@ -202,14 +203,14 @@ namespace GameUpSDK.Ads
         [AOT.MonoPInvokeCallback(typeof(Action_Unit))]
         private static void OnClicked_iOS(string unitId) => MainThreadDispatcher.Enqueue(() => { });
 
-        [AOT.MonoPInvokeCallback(typeof(Action_UnitDouble))]
-        private static void OnPaid_iOS(string unitId, double value) => MainThreadDispatcher.Enqueue(() => {
-            if (_instance != null) _instance.TrackRevenue(unitId, _instance.WhereOf(unitId), "NativeBanner_iOS", value);
+        [AOT.MonoPInvokeCallback(typeof(Action_UnitPaid))]
+        private static void OnPaid_iOS(string unitId, double value, string currency) => MainThreadDispatcher.Enqueue(() => {
+            if (_instance != null) _instance.TrackRevenue(unitId, _instance.WhereOf(unitId), "NativeBanner_iOS", value, currency);
         });
 
         [AOT.MonoPInvokeCallback(typeof(Action_String))]
         private static void OnLog_iOS(string message) => MainThreadDispatcher.Enqueue(() => {
-            Debug.Log($"<color=#00FF00>[GameUp-NativeBanner iOS]</color> {message}");
+            Debug.Log("[NativeBanner iOS] " + message);
         });
 #endif
     }

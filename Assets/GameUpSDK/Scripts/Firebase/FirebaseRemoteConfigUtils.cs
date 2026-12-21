@@ -9,6 +9,7 @@ using GameUpSDK.Singletons;
 using GameUpSDK.Ads;
 #if FIREBASE_DEPENDENCIES_INSTALLED
 using Firebase;
+using Firebase.Analytics;
 using Firebase.Extensions;
 using Firebase.RemoteConfig;
 #endif
@@ -34,7 +35,7 @@ namespace GameUpSDK
         public bool no_internet_popup_enable = true;
         /// <summary>Táº¯t/Báº­t hiá»ƒn thá»‹ Banner trong Game. Æ¯u tiÃªn cao hÆ¡n AdsManager.showBannerAfterInit: náº¿u false thÃ¬ khÃ´ng show banner (ká»ƒ cáº£ khi showBannerAfterInit = true).</summary>
         public bool enable_banner = true;
-        public float native_cta_click_rate = 0.3f;
+        public float native_cta_click_rate;
 
         [SerializeField]
         protected ScriptableObject remoteConfigExtraData;
@@ -354,9 +355,19 @@ namespace GameUpSDK
             {
                 try
                 {
+                    object remoteValue = null;
                     foreach (var target in GetRemoteConfigTargets())
                     {
-                        BindingFields(k, target);
+                        var value = BindRemoteField(k, target);
+                        remoteValue ??= value;
+                    }
+
+                    // A key can be shared by the component and remoteConfigExtraData.
+                    if (remoteValue != null)
+                    {
+                        var value = Convert.ToString(remoteValue, CultureInfo.InvariantCulture);
+                        FirebaseAnalytics.SetUserProperty(k, value);
+                        FirebaseAnalytics.LogEvent(k, "value", value);
                     }
                 }
                 catch (Exception ex)
@@ -366,12 +377,14 @@ namespace GameUpSDK
             }
         }
 
-        protected void BindingFields(string key, object o)
+        protected void BindingFields(string key, object o) => BindRemoteField(key, o);
+
+        private object BindRemoteField(string key, object o)
         {
-            if (o == null) return;
+            if (o == null) return null;
 
             var field = o.GetType().GetField(key, BindingFlags.Public | BindingFlags.Instance);
-            if (field == null) return;
+            if (field == null) return null;
 
             var configValue = _remoteConfig.GetValue(key);
             object assignedValue;
@@ -398,11 +411,12 @@ namespace GameUpSDK
                     break;
                 default:
                     Debug.LogWarning($"[GameUp] RemoteConfig key '{key}' unsupported type: {field.FieldType}");
-                    return;
+                    return null;
             }
 
             field.SetValue(o, assignedValue);
             Debug.Log($"[GameUp] RemoteConfig UpdateKeys {key}: {assignedValue} (source={configValue.Source})");
+            return configValue.Source == ValueSource.RemoteValue ? assignedValue : null;
         }
 
         /// <summary>Fetch vÃ  activate config (gá»i láº¡i khi cáº§n refresh).</summary>

@@ -37,23 +37,31 @@ namespace GameUpSDK.Ads
 
             // RaiseAdEventsOnUnityMainThread đã bị bỏ (obsolete từ GMA 10.7) nên callback này
             // về từ thread native — mọi thao tác trên state/Unity API phải đẩy về main thread.
-            InterstitialAd.Load(unitId, new AdRequest(), (ad, error) => MainThreadDispatcher.Enqueue(() =>
+            InterstitialAd.Load(unitId, new AdRequest(), (ad, error) =>
             {
-                if (error != null || ad == null)
+                // Đọc lỗi NGAY trong callback native: AdError chỉ bọc con trỏ NSError mà plugin iOS không retain,
+                // sang frame sau (MainThreadDispatcher) con trỏ đã bị giải phóng → crash GADUGetAdErrorMessage.
+                string errorMessage = error?.GetMessage();
+                bool hasError = error != null;
+                MainThreadDispatcher.Enqueue(() =>
                 {
-                    HandleLoadFailed(unitId, where, floor, error?.GetMessage());
-                    return;
-                }
-                ad.OnAdPaid += (adValue) =>
-                {
-                    if (adValue == null) return;
-                    double revenue = adValue.Value / 1_000_000d;
-                    string currency = adValue.CurrencyCode;
-                    MainThreadDispatcher.Enqueue(() => TrackRevenue(unitId, where, $"Interstitial_{floor}", revenue, currency));
-                };
-                _ads[unitId] = ad;
-                HandleLoadSuccess(unitId, where);
-            }));
+                    if (hasError || ad == null)
+                    {
+                        HandleLoadFailed(unitId, where, floor, errorMessage);
+                        return;
+                    }
+                    ad.OnAdPaid += (adValue) =>
+                    {
+                        if (adValue == null) return;
+                        double revenue = adValue.Value / 1_000_000d;
+                        string currency = adValue.CurrencyCode;
+                        string adSource = AdmobAdSource.Read(ad.GetResponseInfo);
+                        MainThreadDispatcher.Enqueue(() => TrackRevenue(unitId, where, $"Interstitial_{floor}", revenue, currency, debugAdSource: adSource));
+                    };
+                    _ads[unitId] = ad;
+                    HandleLoadSuccess(unitId, where);
+                });
+            });
 #endif
         }
 
@@ -76,7 +84,7 @@ namespace GameUpSDK.Ads
                     {
                         if (released) return;
                         released = true;
-                        ad.Destroy();
+                        ReleaseSafely(ad.Destroy, where);
                     }
 
                     // Chỉ báo "đã hiển thị" khi ad THỰC SỰ lên màn hình. Gọi trước ad.Show() thì
@@ -89,13 +97,20 @@ namespace GameUpSDK.Ads
                         onSuccess?.Invoke();
                         Load(where);
                     });
-                    ad.OnAdFullScreenContentFailed += (err) => MainThreadDispatcher.Enqueue(() =>
+                    ad.OnAdFullScreenContentFailed += (err) =>
                     {
-                        NotifyAdDisplayFailed(where, err.GetMessage());
-                        Release();
-                        onFail?.Invoke();
-                        Load(where);
-                    });
+                        // Đọc lỗi NGAY trong callback native: AdError chỉ bọc con trỏ NSError mà plugin iOS không retain,
+                        // sang frame sau (MainThreadDispatcher) con trỏ đã bị giải phóng → crash GADUGetAdErrorMessage.
+                        string errorMessage = err?.GetMessage();
+                        MainThreadDispatcher.Enqueue(() =>
+                        {
+                            NotifyAdDisplayFailed(where, errorMessage);
+                            Release();
+                            onFail?.Invoke();
+                            Load(where);
+                        });
+                    };
+                    MarkShown(unitId, where);
                     ad.Show();
                     return;
                 }
@@ -137,23 +152,31 @@ namespace GameUpSDK.Ads
 
             // RaiseAdEventsOnUnityMainThread đã bị bỏ (obsolete từ GMA 10.7) nên callback này
             // về từ thread native — mọi thao tác trên state/Unity API phải đẩy về main thread.
-            RewardedAd.Load(unitId, new AdRequest(), (ad, error) => MainThreadDispatcher.Enqueue(() =>
+            RewardedAd.Load(unitId, new AdRequest(), (ad, error) =>
             {
-                if (error != null || ad == null)
+                // Đọc lỗi NGAY trong callback native: AdError chỉ bọc con trỏ NSError mà plugin iOS không retain,
+                // sang frame sau (MainThreadDispatcher) con trỏ đã bị giải phóng → crash GADUGetAdErrorMessage.
+                string errorMessage = error?.GetMessage();
+                bool hasError = error != null;
+                MainThreadDispatcher.Enqueue(() =>
                 {
-                    HandleLoadFailed(unitId, where, floor, error?.GetMessage());
-                    return;
-                }
-                ad.OnAdPaid += (adValue) =>
-                {
-                    if (adValue == null) return;
-                    double revenue = adValue.Value / 1_000_000d;
-                    string currency = adValue.CurrencyCode;
-                    MainThreadDispatcher.Enqueue(() => TrackRevenue(unitId, where, $"Rewarded_{floor}", revenue, currency));
-                };
-                _ads[unitId] = ad;
-                HandleLoadSuccess(unitId, where);
-            }));
+                    if (hasError || ad == null)
+                    {
+                        HandleLoadFailed(unitId, where, floor, errorMessage);
+                        return;
+                    }
+                    ad.OnAdPaid += (adValue) =>
+                    {
+                        if (adValue == null) return;
+                        double revenue = adValue.Value / 1_000_000d;
+                        string currency = adValue.CurrencyCode;
+                        string adSource = AdmobAdSource.Read(ad.GetResponseInfo);
+                        MainThreadDispatcher.Enqueue(() => TrackRevenue(unitId, where, $"Rewarded_{floor}", revenue, currency, debugAdSource: adSource));
+                    };
+                    _ads[unitId] = ad;
+                    HandleLoadSuccess(unitId, where);
+                });
+            });
 #endif
         }
 
@@ -168,37 +191,36 @@ namespace GameUpSDK.Ads
                 if (_ads.TryGetValue(unitId, out var ad) && ad != null && ad.CanShowAd())
                 {
                     _ads.Remove(unitId);
-                    bool earned = false;
-
-                    // Xem ghi chú ở AdmobInterstitialAd.Show: ad đã rời _ads nên phải tự Destroy().
-                    bool released = false;
-                    void Release()
-                    {
-                        if (released) return;
-                        released = true;
-                        ad.Destroy();
-                    }
+                    // Callback thưởng của AdMob có thể chạy trên thread native và, qua adapter mediation,
+                    // tới SAU OnAdFullScreenContentClosed — gate chốt đúng một kết quả cho cả hai thứ tự.
+                    // Ad đã rời _ads nên phải tự Destroy(), nhưng chỉ sau khi gate chốt kết quả chứ không ngay
+                    // lúc close: Destroy() trong lúc còn chờ có thể cắt mất reward tới muộn.
+                    var gate = new RewardedShowGate(where, onSuccess, onFail, () => ReleaseSafely(ad.Destroy, where));
 
                     ad.OnAdFullScreenContentOpened += () => MainThreadDispatcher.Enqueue(() => NotifyAdDisplayed(where));
                     ad.OnAdFullScreenContentClosed += () => MainThreadDispatcher.Enqueue(() =>
                     {
                         NotifyAdClosed(where);
-                        Release();
-                        if (!earned) onFail?.Invoke();
+                        gate.MarkClosed();
                         Load(where);
                     });
-                    ad.OnAdFullScreenContentFailed += (err) => MainThreadDispatcher.Enqueue(() =>
+                    ad.OnAdFullScreenContentFailed += (err) =>
                     {
-                        NotifyAdDisplayFailed(where, err.GetMessage());
-                        Release();
-                        onFail?.Invoke();
-                        Load(where);
-                    });
-                    ad.Show((reward) =>
-                    {
-                        earned = true;
-                        MainThreadDispatcher.Enqueue(() => onSuccess?.Invoke());
-                    });
+                        // Đọc lỗi NGAY trong callback native: AdError chỉ bọc con trỏ NSError mà plugin iOS không retain,
+                        // sang frame sau (MainThreadDispatcher) con trỏ đã bị giải phóng → crash GADUGetAdErrorMessage.
+                        string errorMessage = err?.GetMessage();
+                        MainThreadDispatcher.Enqueue(() =>
+                        {
+                            NotifyAdDisplayFailed(where, errorMessage);
+                            gate.MarkDisplayFailed();
+                            Load(where);
+                        });
+                    };
+                    // Trước đây onSuccess bắn ngay lúc nhận thưởng (ad còn đang hiện) và độc lập với nhánh
+                    // close, nên reward tới sau close = gọi cả onFail lẫn onSuccess. Giờ chốt lúc đóng ad,
+                    // giống MAX/LevelPlay.
+                    MarkShown(unitId, where);
+                    ad.Show((reward) => MainThreadDispatcher.Enqueue(gate.MarkEarned));
                     return;
                 }
             }
@@ -242,24 +264,32 @@ namespace GameUpSDK.Ads
 
             // RaiseAdEventsOnUnityMainThread đã bị bỏ (obsolete từ GMA 10.7) nên callback này
             // về từ thread native — mọi thao tác trên state/Unity API phải đẩy về main thread.
-            AppOpenAd.Load(unitId, new AdRequest(), (ad, error) => MainThreadDispatcher.Enqueue(() =>
+            AppOpenAd.Load(unitId, new AdRequest(), (ad, error) =>
             {
-                if (error != null || ad == null)
+                // Đọc lỗi NGAY trong callback native: AdError chỉ bọc con trỏ NSError mà plugin iOS không retain,
+                // sang frame sau (MainThreadDispatcher) con trỏ đã bị giải phóng → crash GADUGetAdErrorMessage.
+                string errorMessage = error?.GetMessage();
+                bool hasError = error != null;
+                MainThreadDispatcher.Enqueue(() =>
                 {
-                    HandleLoadFailed(unitId, where, floor, error?.GetMessage());
-                    return;
-                }
-                ad.OnAdPaid += (adValue) =>
-                {
-                    if (adValue == null) return;
-                    double revenue = adValue.Value / 1_000_000d;
-                    string currency = adValue.CurrencyCode;
-                    MainThreadDispatcher.Enqueue(() => TrackRevenue(unitId, where, $"AppOpen_{floor}", revenue, currency));
-                };
-                _ads[unitId] = ad;
-                _expireTimes[unitId] = DateTime.UtcNow.AddHours(4);
-                HandleLoadSuccess(unitId, where);
-            }));
+                    if (hasError || ad == null)
+                    {
+                        HandleLoadFailed(unitId, where, floor, errorMessage);
+                        return;
+                    }
+                    ad.OnAdPaid += (adValue) =>
+                    {
+                        if (adValue == null) return;
+                        double revenue = adValue.Value / 1_000_000d;
+                        string currency = adValue.CurrencyCode;
+                        string adSource = AdmobAdSource.Read(ad.GetResponseInfo);
+                        MainThreadDispatcher.Enqueue(() => TrackRevenue(unitId, where, $"AppOpen_{floor}", revenue, currency, debugAdSource: adSource));
+                    };
+                    _ads[unitId] = ad;
+                    _expireTimes[unitId] = DateTime.UtcNow.AddHours(4);
+                    HandleLoadSuccess(unitId, where);
+                });
+            });
 #endif
         }
 
@@ -283,7 +313,7 @@ namespace GameUpSDK.Ads
                     {
                         if (released) return;
                         released = true;
-                        ad.Destroy();
+                        ReleaseSafely(ad.Destroy, where);
                     }
 
                     ad.OnAdFullScreenContentOpened += () => MainThreadDispatcher.Enqueue(() => NotifyAdDisplayed(where));
@@ -294,13 +324,20 @@ namespace GameUpSDK.Ads
                         onSuccess?.Invoke();
                         Load(where);
                     });
-                    ad.OnAdFullScreenContentFailed += (err) => MainThreadDispatcher.Enqueue(() =>
+                    ad.OnAdFullScreenContentFailed += (err) =>
                     {
-                        NotifyAdDisplayFailed(where, err.GetMessage());
-                        Release();
-                        onFail?.Invoke();
-                        Load(where);
-                    });
+                        // Đọc lỗi NGAY trong callback native: AdError chỉ bọc con trỏ NSError mà plugin iOS không retain,
+                        // sang frame sau (MainThreadDispatcher) con trỏ đã bị giải phóng → crash GADUGetAdErrorMessage.
+                        string errorMessage = err?.GetMessage();
+                        MainThreadDispatcher.Enqueue(() =>
+                        {
+                            NotifyAdDisplayFailed(where, errorMessage);
+                            Release();
+                            onFail?.Invoke();
+                            Load(where);
+                        });
+                    };
+                    MarkShown(unitId, where);
                     ad.Show();
                     return;
                 }
@@ -373,22 +410,29 @@ namespace GameUpSDK.Ads
                     _isLoaded[unitId] = true;
                     HandleLoadSuccess(unitId, where);
                 });
-                banner.OnBannerAdLoadFailed += (err) => MainThreadDispatcher.Enqueue(() =>
+                banner.OnBannerAdLoadFailed += (err) =>
                 {
-                    _isLoaded[unitId] = false;
-                    // Mở lại cổng để lệnh Show kế tiếp được phép phát request mới
-                    // (retry tự động của BaseAdFormat vẫn chạy song song).
-                    _pendingShow.Remove(unitId);
-                    banner.Destroy();
-                    _banners.Remove(unitId);
-                    HandleLoadFailed(unitId, where, floor, err?.GetMessage());
-                });
+                    // Đọc lỗi NGAY trong callback native: AdError chỉ bọc con trỏ NSError mà plugin iOS không retain,
+                    // sang frame sau (MainThreadDispatcher) con trỏ đã bị giải phóng → crash GADUGetAdErrorMessage.
+                    string errorMessage = err?.GetMessage();
+                    MainThreadDispatcher.Enqueue(() =>
+                    {
+                        _isLoaded[unitId] = false;
+                        // Mở lại cổng để lệnh Show kế tiếp được phép phát request mới
+                        // (retry tự động của BaseAdFormat vẫn chạy song song).
+                        _pendingShow.Remove(unitId);
+                        banner.Destroy();
+                        _banners.Remove(unitId);
+                        HandleLoadFailed(unitId, where, floor, errorMessage);
+                    });
+                };
                 banner.OnAdPaid += (adValue) =>
                 {
                     if (adValue == null) return;
                     double revenue = adValue.Value / 1_000_000d;
                     string currency = adValue.CurrencyCode;
-                    MainThreadDispatcher.Enqueue(() => TrackRevenue(unitId, where, "Banner", revenue, currency));
+                    string adSource = AdmobAdSource.Read(banner.GetResponseInfo);
+                    MainThreadDispatcher.Enqueue(() => TrackRevenue(unitId, where, "Banner", revenue, currency, debugAdSource: adSource));
                 };
 
                 var request = new AdRequest();
@@ -427,6 +471,7 @@ namespace GameUpSDK.Ads
                     _pendingShow.Remove(unitId);
                     _visible.Add(unitId);
                     NotifyAdDisplayed(where);
+                    MarkShown(unitId, where);
                     banner.Show();
                     return;
                 }
@@ -532,6 +577,10 @@ namespace GameUpSDK.Ads
         // Dictionary để lưu lại ánh xạ unitId -> where khi gọi RequestAd
         private readonly Dictionary<string, string> _unitIdToWhere = new Dictionary<string, string>();
 
+        // onSuccess của lần show đang hiển thị, gọi khi ad đóng (giống interstitial). Manager chặn show
+        // chồng nên mỗi lúc chỉ có một.
+        private Action _pendingShowSuccess;
+
         public AdmobNativeFullscreenAd(AdUnitConfig config) : base(config, AdUnitType.NativeAd, "Admob")
         {
             // Đăng ký các sự kiện từ Manager
@@ -571,7 +620,10 @@ namespace GameUpSDK.Ads
 
                 if (FullScreenNativeAdManager.Instance.IsAdReady(unitId))
                 {
-                    FullScreenNativeAdManager.Instance.ShowFullScreenAd(unitId, where);
+                    if (FullScreenNativeAdManager.Instance.ShowFullScreenAd(unitId, where))
+                        _pendingShowSuccess = onSuccess;
+                    else
+                        onFail?.Invoke();
                     return;
                 }
             }
@@ -589,15 +641,20 @@ namespace GameUpSDK.Ads
         // CALLBACKS TỪ MANAGER
         // =========================================================================
 
-        private void OnNativeAdPaid(string unitId, string where, double value)
+        private void OnNativeAdPaid(string unitId, string where, double value, string currency)
         {
-            TrackRevenue(unitId, where, "NativeFullscreen", value);
+            TrackRevenue(unitId, where, "NativeFullscreen", value, currency);
         }
 
         private void OnNativeAdClosed(string unitId, string where)
         {
+            // Lấy ra trước khi gọi: onSuccess có thể mở ngay một native ad khác.
+            Action onSuccess = _pendingShowSuccess;
+            _pendingShowSuccess = null;
+
             NotifyAdClosed(where);
             Load(where);
+            onSuccess?.Invoke();
         }
 
         private void OnNativeAdLoaded(string unitId)

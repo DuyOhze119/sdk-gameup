@@ -10,18 +10,55 @@ namespace GameUpSDK.Ads
         protected readonly AdUnitType _adType;
         protected readonly string _networkName;
         
+        /// <summary>Vừa gửi một request (mỗi tầng waterfall một lần).</summary>
+        public event Action<string> OnAdRequested;
         public event Action<string> OnAdLoaded;
         public event Action<string, string> OnAdLoadFailed;
         public event Action<string> OnAdDisplayed;
         public event Action<string, string> OnAdDisplayFailed;
         public event Action<string> OnAdClosed;
         
-        protected void NotifyAdDisplayed(string where) => OnAdDisplayed?.Invoke(where);
-        protected void NotifyAdDisplayFailed(string where, string error) => OnAdDisplayFailed?.Invoke(where, error);
-        protected void NotifyAdClosed(string where) => OnAdClosed?.Invoke(where);
+        protected void NotifyAdDisplayed(string where) => RaiseSafely(() => OnAdDisplayed?.Invoke(where), nameof(OnAdDisplayed), where);
+        protected void NotifyAdDisplayFailed(string where, string error) =>
+            RaiseSafely(() => OnAdDisplayFailed?.Invoke(where, error), nameof(OnAdDisplayFailed), where);
+
+        protected void NotifyAdClosed(string where) => RaiseSafely(() => OnAdClosed?.Invoke(where), nameof(OnAdClosed), where);
+
+        /// <summary>
+        /// Không ném: listener (analytics, code game) lỗi không được chặn request quảng cáo, kẹt cờ đang-load,
+        /// hay chặn phần trả kết quả show (onSuccess/onFail) chạy sau nó.
+        /// </summary>
+        private void RaiseSafely(Action raise, string eventName, string where)
+        {
+            try
+            {
+                raise();
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[GameUp.Ads {eventName} | {_adType} | where={where}] {e.Message}");
+                Debug.LogException(e);
+            }
+        }
+
+        /// <summary>Giải phóng ad native mà không ném, để lỗi Destroy không chặn onSuccess/onFail.</summary>
+        protected void ReleaseSafely(Action destroy, string where)
+        {
+            try
+            {
+                destroy();
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[GameUp.Ads Release | {_adType} | where={where}] {e.Message}");
+                Debug.LogException(e);
+            }
+        }
+
         
         private readonly Dictionary<string, bool> _isLoadingByUnitId = new Dictionary<string, bool>();
         private readonly Dictionary<string, EcpmFloor> _floorByUnitId = new Dictionary<string, EcpmFloor>();
+        private readonly Dictionary<string, string> _shownWhereByUnitId = new Dictionary<string, string>();
 
         /// <summary>Số lượt waterfall thất bại LIÊN TIẾP của mỗi placement. Đếm theo placement chứ không
         /// theo unitId vì backoff chỉ áp dụng khi đã rơi hết mọi tầng.</summary>
@@ -82,6 +119,7 @@ namespace GameUpSDK.Ads
             _isLoadingByUnitId[unitId] = true;
             _floorByUnitId[unitId] = floor;
             LogTrace($"request_{floor}", unitId, where);
+            RaiseSafely(() => OnAdRequested?.Invoke(where), nameof(OnAdRequested), where);
             
             RequestAdInternal(unitId, where, floor);
         }
@@ -103,7 +141,7 @@ namespace GameUpSDK.Ads
         protected void HandleLoadFailed(string unitId, string where, EcpmFloor floor, string error)
         {
             _isLoadingByUnitId[unitId] = false;
-            OnAdLoadFailed?.Invoke(where, error);
+            RaiseSafely(() => OnAdLoadFailed?.Invoke(where, error), nameof(OnAdLoadFailed), where);
 
             // Bước RƠI TẦNG của waterfall: còn tầng thấp hơn thì thử ngay, không chờ backoff.
             var floors = _config.GetActiveFloors();
@@ -142,7 +180,7 @@ namespace GameUpSDK.Ads
         {
             _isLoadingByUnitId[unitId] = false;
             _waterfallAttemptsByWhere[WaterfallKey(where)] = 0;
-            OnAdLoaded?.Invoke(where);
+            RaiseSafely(() => OnAdLoaded?.Invoke(where), nameof(OnAdLoaded), where);
             LogTrace("load_success", unitId, where);
         }
 
@@ -155,16 +193,25 @@ namespace GameUpSDK.Ads
             Debug.Log(msg);
         }
         
+        /// <summary>
+        /// Gọi ngay trước khi show. Một ad unit phục vụ nhiều placement và thường preload bằng "default", nên doanh thu
+        /// phải tính cho nơi ad được hiển thị chứ không phải nơi nó được load.
+        /// </summary>
+        protected void MarkShown(string unitId, string where) => _shownWhereByUnitId[unitId] = where;
+
+        /// <param name="placement">Placement lúc load; chỉ dùng khi unit chưa từng qua <see cref="MarkShown"/>.</param>
+        /// <param name="debugAdSource">Ad source thật, chỉ để hiển thị debug (xem <see cref="AdImpressionData.DebugAdSource"/>).</param>
         /// <param name="adNetwork">Mạng thực sự phục vụ ad nếu SDK mediation cho biết (vd MAX AdInfo.NetworkName); null = tên mediation.</param>
         protected void TrackRevenue(string adUnitId, string placement, string adFormat, double revenue,
-            string currency = null, string adNetwork = null)
+            string currency = null, string adNetwork = null, string debugAdSource = null)
         {
             var data = new AdImpressionData
             {
                 AdNetwork = string.IsNullOrEmpty(adNetwork) ? _networkName : adNetwork,
                 Mediation = ToMediation(_networkName),
+                DebugAdSource = debugAdSource,
                 AdUnit = adUnitId,
-                InstanceName = placement,
+                InstanceName = adUnitId != null && _shownWhereByUnitId.TryGetValue(adUnitId, out string shownWhere) ? shownWhere : placement,
                 AdFormat = adFormat,
                 Revenue = revenue,
                 Currency = currency

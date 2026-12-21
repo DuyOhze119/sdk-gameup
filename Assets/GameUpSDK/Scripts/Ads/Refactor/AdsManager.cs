@@ -45,9 +45,13 @@ namespace GameUpSDK.Ads
         [HideInInspector] public List<MediationProvider> mediationPriority = new List<MediationProvider>
             { MediationProvider.Admob, MediationProvider.Max, MediationProvider.IronSource };
 
-        [HideInInspector] [SerializeField] [Range(0, 100)] private int nativeCtaClickRate = 30;
+        [HideInInspector] [SerializeField] [Range(0, 100)] private int nativeCtaClickRate;
 
-        private readonly HashSet<string> _activeBanners = new HashSet<string>();
+        /// <summary>
+        /// Placement banner đang thực sự hiện → mạng đang hiện nó. Phải nhớ mạng: ẩn/hiện lại quanh fullscreen ad mà gọi
+        /// mọi mạng thì khi chạy từ hai mediation trở lên, banner của mạng khác cũng bật lên đè nhau.
+        /// </summary>
+        private readonly Dictionary<string, IAdNetwork> _activeBanners = new Dictionary<string, IAdNetwork>();
         private readonly Dictionary<MediationProvider, IAdNetwork> _networkDict =
             new Dictionary<MediationProvider, IAdNetwork>();
 
@@ -244,7 +248,7 @@ namespace GameUpSDK.Ads
         {
             if (!removeAll) return;
             HideNativeOverlay();
-            foreach (var placement in new List<string>(_activeBanners))
+            foreach (var placement in new List<string>(_activeBanners.Keys))
                 HideBanner(placement);
             _requestedBanners.Clear();
         }
@@ -310,67 +314,70 @@ namespace GameUpSDK.Ads
         {
             foreach (var where in new List<string>(_requestedBanners))
             {
-                if (!_activeBanners.Contains(where)) ShowBanner(where);
+                if (!_activeBanners.ContainsKey(where)) ShowBanner(where);
             }
         }
 
         private void OnBannerSwapped(string last, string current)
         {
-            _activeBanners.Remove(last);
+            _activeBanners.Remove(last, out var owner);
             if (string.IsNullOrEmpty(current))
             {
                 _swappedBanners.Remove(last);
                 return;
             }
 
-            _activeBanners.Add(current);
+            // Chỉ native collapsible của AdMob mới nhường chỗ cho banner khác.
+            if (owner == null) _networkDict.TryGetValue(MediationProvider.Admob, out owner);
+            if (owner != null) _activeBanners[current] = owner;
             _swappedBanners[last] = current;
         }
 
         private void OnBannerLoaded(string where)
         {
             Debug.Log($"OnBannerLoaded: {where}");
-            // Adapter preload banner ở trạng thái ẩn và bắn lại callback này mỗi lần auto-refresh.
-            // Banner đang hiện thì giữ nguyên (không log lại request/available mỗi lần refresh).
-            bool wanted = _requestedBanners.Contains(where) || _activeBanners.Contains(where);
-            if (!wanted || IsRemoveAllAdsActive() || !EvaluateConditions(AdUnitType.Banner, where, out _))
+            // Adapter preload banner ở trạng thái ẩn và có thể bắn lại callback này mỗi lần auto-refresh, nên:
+            // banner không được yêu cầu thì để yên (đang ẩn sẵn), banner đang hiện thì giữ nguyên.
+            if (IsRemoveAllAdsActive() ||
+                (_activeBanners.ContainsKey(where) && !EvaluateConditions(AdUnitType.Banner, where, out _)))
                 HideBannerViews(where);
-            else if (!_activeBanners.Contains(where))
-                ShowBanner(where);   // đường chuẩn: chọn network available + đánh dấu _activeBanners
+            else
+                ShowLoadedRequestedBanners();
 
             OnBannerLoadedEvent.Invoke(where);
         }
 
+        /// <summary>
+        /// Hiện mọi banner game đang yêu cầu mà nay đã có ad. Không so theo <c>where</c> của callback: nhiều placement có thể
+        /// dùng chung một ad unit (tắt Multi IDs thì luôn vậy) và callback chỉ mang tên placement đã request —
+        /// preload báo "default" trong khi game đang chờ "main".
+        /// </summary>
+        private void ShowLoadedRequestedBanners()
+        {
+            foreach (var where in new List<string>(_requestedBanners))
+            {
+                if (!_activeBanners.ContainsKey(where) && IsBannerAvailable(where)) ShowBanner(where);
+            }
+        }
+
         private void TemporarilyHideBanners()
         {
-            foreach (var provider in mediationPriority)
+            foreach (var banner in _activeBanners)
             {
-                if (provider == MediationProvider.None) continue;
-                if (_networkDict.TryGetValue(provider, out var network) && network.BannerAd != null)
-                {
-                    foreach (var placement in _activeBanners)
-                    {
-                        network.BannerAd.Hide(placement);
-                        Debug.Log($"Temporarily HideBanner: {placement}");
-                    }
-                }
+                banner.Value.BannerAd?.Hide(banner.Key);
+                Debug.Log($"Temporarily HideBanner: {banner.Key}");
             }
         }
 
         private void RestoreBanners()
         {
             if (IsRemoveAllAdsActive()) return;
-            foreach (var provider in mediationPriority)
+
+            // Bản sao: Restore có thể kéo theo OnBannerSwapped và sửa _activeBanners.
+            foreach (var banner in new List<KeyValuePair<string, IAdNetwork>>(_activeBanners))
             {
-                if (provider == MediationProvider.None) continue;
-                if (_networkDict.TryGetValue(provider, out var network) && network.BannerAd != null)
-                {
-                    foreach (var placement in _activeBanners)
-                    {
-                        network.BannerAd.Restore(placement);
-                        Debug.Log($"Temporarily RestoreBanner: {placement}");
-                    }
-                }
+                banner.Value.BannerAd?.Restore(banner.Key);
+                Debug.Log($"Temporarily RestoreBanner: {banner.Key}");
             }
 
             // Banner được yêu cầu / load xong trong lúc fullscreen ad đang hiện thì bị hoãn — hiện bây giờ.
@@ -506,7 +513,7 @@ namespace GameUpSDK.Ads
         public void RefreshBannerVisibility()
         {
             if (_activeBanners.Count == 0) return;
-            foreach (var placement in new List<string>(_activeBanners))
+            foreach (var placement in new List<string>(_activeBanners.Keys))
             {
                 // Chỉ ẩn, giữ yêu cầu của game: điều kiện thoả lại (vd đủ level) thì lần load sau tự hiện.
                 if (IsRemoveAllAdsActive() || !EvaluateConditions(AdUnitType.Banner, placement, out _))
@@ -566,6 +573,7 @@ namespace GameUpSDK.Ads
         {
             _tracker.LogAdsEventManager(AdsEvent.AdsRequest, AdsEvent.AdTypeRewardedVideo, where);
             var network = GetAvailableProvider(AdUnitType.RewardedVideo, where);
+            _tracker.LogVideoAdsRequested(AppMetricaEvent.AdTypeRewarded, where, network != null);
 
             if (network == null)
             {
@@ -576,7 +584,8 @@ namespace GameUpSDK.Ads
                 return;
             }
 
-            _tracker.LogAdsEventManager(AdsEvent.AdsAvailable, AdsEvent.AdTypeRewardedVideo, where);
+            _tracker.LogAdsEventManager(AdsEvent.AdsAvailable, AdsEvent.AdTypeRewardedVideo, where,
+                mediation: AdsEvent.GetMediationName(network.MediationProvider));
             _tracker.RegisterPlacementLevel(where, currentLevel);
             network.RewardedAd.Show(where, onSuccess, onFail);
         }
@@ -610,6 +619,7 @@ namespace GameUpSDK.Ads
 
             _tracker.LogAdsEventManager(AdsEvent.AdsRequest, AdsEvent.AdTypeInterstitial, where);
             var network = GetAvailableProvider(AdUnitType.Interstitial, where);
+            _tracker.LogVideoAdsRequested(AppMetricaEvent.AdTypeInterstitial, where, network != null);
 
             if (network == null)
             {
@@ -620,7 +630,8 @@ namespace GameUpSDK.Ads
                 return;
             }
 
-            _tracker.LogAdsEventManager(AdsEvent.AdsAvailable, AdsEvent.AdTypeInterstitial, where);
+            _tracker.LogAdsEventManager(AdsEvent.AdsAvailable, AdsEvent.AdTypeInterstitial, where,
+                mediation: AdsEvent.GetMediationName(network.MediationProvider));
             _tracker.RegisterPlacementLevel(where, currentLevel);
             network.InterstitialAd.Show(where, onSuccess, onFail);
         }
@@ -672,7 +683,8 @@ namespace GameUpSDK.Ads
                 return;
             }
 
-            _tracker.LogAdsEventManager(AdsEvent.AdsAvailable, AdsEvent.AdTypeAppOpen, where);
+            _tracker.LogAdsEventManager(AdsEvent.AdsAvailable, AdsEvent.AdTypeAppOpen, where,
+                mediation: AdsEvent.GetMediationName(network.MediationProvider));
             network.AppOpenAd.Show(where, onSuccess, onFail);
         }
 
@@ -719,8 +731,9 @@ namespace GameUpSDK.Ads
                 return;
             }
 
-            _tracker.LogAdsEventManager(AdsEvent.AdsAvailable, AdsEvent.AdTypeBanner, where);
-            _activeBanners.Add(where);
+            _tracker.LogAdsEventManager(AdsEvent.AdsAvailable, AdsEvent.AdTypeBanner, where,
+                mediation: AdsEvent.GetMediationName(network.MediationProvider));
+            _activeBanners[where] = network;
             network.BannerAd.Show(where);
         }
 
@@ -775,7 +788,8 @@ namespace GameUpSDK.Ads
                 return;
             }
 
-            _tracker.LogAdsEventManager(AdsEvent.AdsAvailable, AdsEvent.AdTypeNativeAd, where);
+            _tracker.LogAdsEventManager(AdsEvent.AdsAvailable, AdsEvent.AdTypeNativeAd, where,
+                mediation: AdsEvent.GetMediationName(network.MediationProvider));
             network.NativeFullScreenAd.Show(where, onSuccess, onFail);
         }
 
