@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using GameUpSDK.Ads;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace GameUpSDK.Tests
 {
@@ -101,6 +102,27 @@ namespace GameUpSDK.Tests
             finally
             {
                 UnityEngine.Object.DestroyImmediate(config);
+            }
+        }
+
+        [Test]
+        public void KeepAdmobNative_AdmobBannerWithoutId_ReportsUnavailableInsteadOfThrowing()
+        {
+            var config = ScriptableObject.CreateInstance<GameUpAdsConfig>();
+            try
+            {
+                config.mediationMode = MediationMode.Single;
+                config.keepAdmobNative = true;
+                config.mediationPriority = new List<MediationProvider> { MediationProvider.Max, MediationProvider.Admob };
+
+                // AdsManager.ShowBanner hỏi IsAvailable của mọi mạng, gồm AdMob đang chỉ phục vụ native.
+                var banner = new AdmobBannerDispatcher(config.GetActiveAdmobUnits(AdmobAndMax).banner);
+
+                Assert.IsFalse(banner.IsAvailable("main"));
+            }
+            finally
+            {
+                Object.DestroyImmediate(config);
             }
         }
     }
