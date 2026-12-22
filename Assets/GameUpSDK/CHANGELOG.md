@@ -4,6 +4,18 @@ Tất cả thay đổi đáng chú ý của **GameUp SDK** (`com.ohze.gameup.sdk
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **Chỉ dùng một mạng quảng cáo** (`GameUpAdsConfig.mediationMode`, tab `Cài đặt chung & Thứ tự ưu tiên`): `Waterfall` (mặc định, như cũ) dùng mọi mạng đã cài và mạng nào cũng tự tải sẵn ad; `Single` chỉ init, tải và hiện ad ở mạng được chọn, tránh cùng một format bị request ở cả MAX lẫn AdMob. AdMob vẫn giữ trong project để hiện CMP/GDPR. Tab Setup cảnh báo format chỉ có ID ở mạng bị tắt. Asset cũ được đọc là `Waterfall` nên game đang chạy không đổi hành vi.
+  - **Giữ AdMob cho native** (`keepAdmobNative`, ô "Giữ AdMob cho quảng cáo native"): dùng cho game chạy MAX nhưng vẫn cần native. AdMob init nhưng chỉ tải Native Ad và Native Overlay; ID inter, rewarded, banner (gồm collapsible native banner) và App Open của AdMob bị bỏ qua dù còn điền. Không bật mà chọn chỉ MAX thì `ShowNativeAd` gọi `onFail` ngay.
+  - Chọn **chỉ MAX** (không giữ native) thì adapter mediation của AdMob không bao giờ chạy: tab Setup và tab AdMob Adapters có nút gỡ toàn bộ adapter (giữ plugin Google Mobile Ads), "Cài tất cả" bỏ qua chúng, và kiểm tra lúc build cảnh báo nếu còn sót.
+
+### Fixed
+
+- Nhận sai trạng thái và không gỡ được adapter AdMob của Meta (`MetaAudienceNetwork`) và i-mobile (`IMobile`) vì sai đường dẫn thư mục.
+
 ## [2.2.1] — 2026-12-21
 
 ### Summary

@@ -90,7 +90,7 @@ namespace GameUpSDK.Ads
             IsInitialized = true;
             Debug.Log("[GameUp] AdmobNetwork Initialized.");
 
-            var units = settings.units;
+            var units = GameUpAdsConfig.Resolve(configOverride).GetActiveAdmobUnits(MediationPriority.GetInstalledProviders());
             InterstitialAd = new AdmobInterstitialAd(units.interstitial);
             RewardedAd = new AdmobRewardedAd(units.rewarded);
             BannerAd = new AdmobBannerDispatcher(units.banner);

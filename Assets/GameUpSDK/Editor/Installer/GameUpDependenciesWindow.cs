@@ -405,7 +405,7 @@ namespace GameUpSDK.Installer
                 Description = "Adapter mediation cho i-mobile (Unity).",
                 Required = false,
                 AssemblyName = "GoogleMobileAds.Mediation.iMobile.Api",
-                InstalledAssetPath = "Assets/GoogleMobileAds/Mediation/iMobile",
+                InstalledAssetPath = "Assets/GoogleMobileAds/Mediation/IMobile",
                 IsAdMobMediationAdapter = true,
                 OpenUpmPackageId = "com.google.ads.mobile.mediation.imobile",
                 Method = InstallMethod.UnityPackage,
@@ -521,7 +521,7 @@ namespace GameUpSDK.Installer
                 Description = "Adapter mediation cho Meta Audience Network (Unity).",
                 Required = false,
                 AssemblyName = "GoogleMobileAds.Mediation.Meta.Api",
-                InstalledAssetPath = "Assets/GoogleMobileAds/Mediation/Meta",
+                InstalledAssetPath = "Assets/GoogleMobileAds/Mediation/MetaAudienceNetwork",
                 IsAdMobMediationAdapter = true,
                 OpenUpmPackageId = "com.google.ads.mobile.mediation.metaaudiencenetwork",
                 Method = InstallMethod.UnityPackage,
@@ -1437,10 +1437,18 @@ namespace GameUpSDK.Installer
                 return;
             }
 
-            var order = MediationPriority.Resolve(GameUpAdsConfig.Instance?.mediationPriority)
+            var config = GameUpAdsConfig.Instance;
+            var mode = config != null ? config.mediationMode : MediationMode.Waterfall;
+            var order = MediationPriority.Resolve(config?.mediationPriority, mode)
                 .Where(installed.Contains)
                 .Select(GetMediationDisplayName);
-            GUILayout.Label($"Thứ tự ưu tiên: {string.Join("  →  ", order)}", _descStyle);
+            string others = config != null && config.IsAdmobNativeOnly(MediationPriority.GetInstalledProviders())
+                ? "AdMob chỉ tải native"
+                : "mạng khác không request ad";
+            GUILayout.Label(mode == MediationMode.Single
+                    ? $"Chỉ dùng một mạng: {string.Join("", order)} ({others})"
+                    : $"Thứ tự ưu tiên: {string.Join("  →  ", order)}",
+                _descStyle);
             if (GUILayout.Button("Chỉnh thứ tự ưu tiên…"))
                 EditorApplication.delayCall += OpenPriorityTab;
         }
@@ -1509,7 +1517,7 @@ namespace GameUpSDK.Installer
                 }
             }
 
-            if (selected.Contains(MediationProvider.Admob))
+            if (selected.Contains(MediationProvider.Admob) && !IsMaxOnly())
             {
                 var missingRequiredAdapters = GetRequiredAdMobRuntimeAdapters().Where(p => !p.IsInstalled).ToList();
                 if (missingRequiredAdapters.Count > 0)
@@ -1801,7 +1809,7 @@ namespace GameUpSDK.Installer
 
         /// <summary>
         /// Firebase + MMP (AppsFlyer/Adjust) + các mạng quảng cáo đã chọn (+ AppMetrica nếu bật ở bước 1).
-        /// AdMob gồm thêm 2 adapter bắt buộc (Unity Ads + IronSource).
+        /// AdMob gồm thêm 2 adapter bắt buộc (Unity Ads + IronSource), trừ khi đang chỉ dùng MAX.
         /// </summary>
         private static List<PackageDef> GetPackagesForSdkSetup(List<MediationProvider> networks)
         {
@@ -1830,7 +1838,8 @@ namespace GameUpSDK.Installer
             foreach (var network in networks)
             {
                 AddPackage(FindMediationPackage(network));
-                if (network != MediationProvider.Admob) continue;
+                // Chỉ dùng MAX: AdMob chỉ còn để hiện CMP/GDPR, không cần adapter mediation.
+                if (network != MediationProvider.Admob || IsMaxOnly()) continue;
 
                 // AdMob: core + 2 adapter bắt buộc.
                 foreach (var adapter in GetRequiredAdMobRuntimeAdapters())
@@ -2009,10 +2018,22 @@ namespace GameUpSDK.Installer
                     MessageType.Warning);
             }
 
-            EditorGUILayout.HelpBox(
-                "Unity Ads và IronSource là bắt buộc với GameUp SDK — đã nằm sẵn trong nút \"Cài tất cả\" ở tab Dependencies. " +
-                "Các adapter còn lại chỉ cài khi bạn bật network tương ứng trên AdMob console.",
-                MessageType.Info);
+            if (IsMaxOnly())
+            {
+                EditorGUILayout.HelpBox(
+                    "Đang chỉ dùng MAX (GameUp SDK → Setup → Cài đặt chung): AdMob không tải ad nên các adapter này không " +
+                    "được dùng, chỉ làm build nặng thêm. Plugin Google Mobile Ads vẫn giữ để hiện CMP/GDPR.",
+                    MessageType.Warning);
+                if (GetInstalledAdMobAdapterNames().Count > 0 && GUILayout.Button("Gỡ toàn bộ adapter AdMob"))
+                    EditorApplication.delayCall += ConfirmAndRemoveAllAdMobAdapters;
+            }
+            else
+            {
+                EditorGUILayout.HelpBox(
+                    "Unity Ads và IronSource là bắt buộc với GameUp SDK — đã nằm sẵn trong nút \"Cài tất cả\" ở tab Dependencies. " +
+                    "Các adapter còn lại chỉ cài khi bạn bật network tương ứng trên AdMob console.",
+                    MessageType.Info);
+            }
 
             EditorGUILayout.Space(4);
             var shown = adapters.Where(p => !_showOnlyMissing || !p.IsInstalled).ToList();

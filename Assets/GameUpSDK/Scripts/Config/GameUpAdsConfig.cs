@@ -158,7 +158,16 @@ namespace GameUpSDK.Ads
         public const string ResourcePath = ResourceFolder + "/" + AssetName;
 
         [Header("Waterfall")]
-        [Tooltip("Thứ tự ưu tiên mạng quảng cáo. Index 0 là mạng chính, lỗi thì rớt xuống mạng kế tiếp.")]
+        [Tooltip("Waterfall = dùng mọi mạng đã cài theo thứ tự ưu tiên. Single = chỉ mạng đầu danh sách tải và hiện ad, " +
+                 "mạng khác không init nên không request (AdMob vẫn hiện CMP/GDPR).")]
+        public MediationMode mediationMode = MediationMode.Waterfall;
+
+        [Tooltip("Chỉ có tác dụng khi mediationMode = Single và mạng chính không phải AdMob: AdMob vẫn init nhưng CHỈ tải native " +
+                 "(Native Ad, Native Overlay). ID inter / rewarded / banner / App Open của AdMob bị bỏ qua dù còn điền.")]
+        public bool keepAdmobNative;
+
+        [Tooltip("Thứ tự ưu tiên mạng quảng cáo. Index 0 là mạng chính, lỗi thì rớt xuống mạng kế tiếp. " +
+                 "Chế độ Single chỉ dùng index 0.")]
         public List<MediationProvider> mediationPriority = new List<MediationProvider>
             { MediationProvider.Admob, MediationProvider.Max, MediationProvider.IronSource };
 
@@ -173,6 +182,18 @@ namespace GameUpSDK.Ads
         [Header("AdMob")] public AdmobAdsSettings admob = new AdmobAdsSettings();
         [Header("AppLovin MAX")] public MaxAdsSettings max = new MaxAdsSettings();
         [Header("IronSource LevelPlay")] public IronSourceAdsSettings ironSource = new IronSourceAdsSettings();
+
+        /// <summary>AdMob chỉ phục vụ native, mọi format khác do mạng chính lo (xem <see cref="keepAdmobNative"/>).</summary>
+        public bool IsAdmobNativeOnly(IList<MediationProvider> installed) =>
+            keepAdmobNative && mediationMode == MediationMode.Single
+                            && MediationPriority.Resolve(mediationPriority, installed, mediationMode, true).Count > 1;
+
+        /// <summary>Ad unit AdMob được phép tải: đủ bộ, hoặc chỉ native khi <see cref="IsAdmobNativeOnly"/>.</summary>
+        public AdUnitConfigSet GetActiveAdmobUnits(IList<MediationProvider> installed)
+        {
+            if (!IsAdmobNativeOnly(installed)) return admob.units;
+            return new AdUnitConfigSet { nativeAd = admob.units.nativeAd, nativeOverlay = admob.units.nativeOverlay };
+        }
 
         private static GameUpAdsConfig _instance;
         private static bool _lookedUp;
