@@ -14,6 +14,7 @@ Tất cả thay đổi đáng chú ý của **GameUp SDK** (`com.ohze.gameup.sdk
 
 ### Fixed
 
+- **Mất quảng cáo khi đổi scene lúc ads đang chờ tải**: `TimerHelper` bị huỷ cùng scene nên các lệnh hẹn giờ đang chờ mất theo — preload rải chậm sau init (rewarded, banner), load lại sau khi no-fill, và chờ reward tới muộn (người chơi không nhận được cả `onSuccess` lẫn `onFail`). Hay gặp khi scene loading chuyển đi ngay sau khi ads init. Giờ `TimerHelper` sống xuyên scene.
 - Nhận sai trạng thái và không gỡ được adapter AdMob của Meta (`MetaAudienceNetwork`) và i-mobile (`IMobile`) vì sai đường dẫn thư mục.
 
 ## [2.2.1] — 2026-12-21

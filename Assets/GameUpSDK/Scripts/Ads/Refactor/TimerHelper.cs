@@ -7,6 +7,10 @@ namespace GameUpSDK.Ads
 {
     public class TimerHelper : MonoSingletonSdk<TimerHelper>
     {
+        // Phải sống xuyên scene: Destroy theo scene loading là mất hết coroutine đang chờ — lệnh preload rải
+        // chậm, backoff load lại, chờ reward tới muộn — và format đó không có ad.
+        private void Awake() => DontDestroyOnLoad(gameObject);
+
         public static void Schedule(float time, Action callback)
         {
             Instance.StartCoroutine(Instance.IESchedule(time, callback));
